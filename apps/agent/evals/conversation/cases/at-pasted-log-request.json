@@ -14,8 +14,9 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "propose_plan",
+				"name": "request",
 				"input": {
+					"operation": "open",
 					"title": { "$present": true },
 					"reference_files": [1]
 				}

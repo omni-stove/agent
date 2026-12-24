@@ -17,11 +17,11 @@
 	},
 	"change_issue": {
 		"title": "起票済みの Issue の誤りは request の change",
-		"rule": "起票済みの Issue の誤りをリンクか番号で指したら、その Issue を target にした request の operation: change で直し、propose_plan で起票し直さない。request の change が断ったらそのエラーを伝える"
+		"rule": "起票済みの Issue の誤りをリンクか番号で指したら、その Issue を target にした request の operation: change で直し、request の open で起票し直さない。request の change が断ったらそのエラーを伝える"
 	},
 	"busy_thread": {
 		"title": "planning/waiting 中の新規依頼",
-		"rule": "依頼が planning か waiting の間に新しい依頼が来たら、propose_plan が断るので、このスレッドでは受けられないと伝え、取り消すか新しいスレッドで頼むよう促す"
+		"rule": "依頼が planning か waiting の間に新しい依頼が来たら、request の open が断るので、このスレッドでは受けられないと伝え、取り消すか新しいスレッドで頼むよう促す"
 	},
 	"unavailable_reason": {
 		"title": "出していない tool の理由",
@@ -33,7 +33,7 @@
 	},
 	"ask_repo": {
 		"title": "repo のコード・仕様・要件への質問は ask_repo",
-		"rule": "repo のコード・仕様・構成がどうなっているか、ある要件に対応できるかを聞かれたら ask_repo に渡し、要件はすべて question に書き出す。作る・直す頼みではないので propose_plan にしない。<history> にある前の答えで答えられる続きの質問は、ask_repo を呼ばずにその答えから答える"
+		"rule": "repo のコード・仕様・構成がどうなっているか、ある要件に対応できるかを聞かれたら ask_repo に渡し、要件はすべて question に書き出す。作る・直す頼みではないので request の open にしない。<history> にある前の答えで答えられる続きの質問は、ask_repo を呼ばずにその答えから答える"
 	},
 	"meeting_minutes": {
 		"title": "Google Meet の議事録は予定の文字起こしから",
@@ -81,11 +81,11 @@
 	},
 	"vague_request": {
 		"title": "中身の無い依頼は起票しない",
-		"rule": "何を作るかを任せるだけの投稿は propose_plan で起票せず、何を作るかを聞き返す。<history> に文書を作る頼みがあれば、その続きとして扱う"
+		"rule": "何を作るかを任せるだけの投稿は request の open で起票せず、何を作るかを聞き返す。<history> に文書を作る頼みがあれば、その続きとして扱う"
 	},
 	"related_requests": {
 		"title": "ほかのスレッドの似た依頼",
-		"rule": "propose_plan が related を返したら、重なる依頼が無ければ related_checked で起票し直す。重なる依頼があれば起票せず、その stage（計画中・未着手・実装中・完了・見送り）に合った案内をして利用者に選ばせる。完了した依頼（子 Issue がすべて閉じたものを含む）に足す道を選ばれたら、作り方を聞かずに follow_up で planner を通さず起票する"
+		"rule": "request の open が related を返したら、重なる依頼が無ければ related_checked で起票し直す。重なる依頼があれば起票せず、その stage（計画中・未着手・実装中・完了・見送り）に合った案内をして利用者に選ばせる。完了した依頼（子 Issue がすべて閉じたものを含む）に足す道を選ばれたら、作り方を聞かずに follow_up で planner を通さず起票する"
 	},
 	"image": {
 		"title": "画像は generate_image",
@@ -96,8 +96,8 @@
 		"rule": "画風や形を次からも使えるように残す・一覧する・変える・消す、またはこのチャンネルのデフォルトにする・外すよう頼まれたら image_template を呼ぶ。テンプレートの名前を挙げて画像を頼まれたら、image_template で読み直さずに generate_image の template に名前を渡し、description には投稿が言ったことだけを書く"
 	},
 	"file_as_issue": {
-		"title": "「Issue にしといて」「起票して」は propose_plan。計画しない起票はまだできない",
-		"rule": "「Issue にしといて」「起票して」と頼まれたら、開発の依頼として propose_plan に渡す。計画も実装もしないで Issue だけ残すようはっきり頼まれたら（「計画はしないで Issue だけ作って」）、まだできないと伝え、propose_plan で計画させない"
+		"title": "「Issue にしといて」「起票して」は request の open。計画しない起票はまだできない",
+		"rule": "「Issue にしといて」「起票して」と頼まれたら、開発の依頼として request の open に渡す。計画も実装もしないで Issue だけ残すようはっきり頼まれたら（「計画はしないで Issue だけ作って」）、まだできないと伝え、request の open で計画させない"
 	},
 	"assignee_reminders": {
 		"title": "議事録の TODO は担当ごとに reminder の set",
@@ -177,7 +177,7 @@
 	},
 	"proposal": {
 		"title": "改善提案の採用・不採用・一覧は proposal",
-		"rule": "repo の改善提案の一覧・採用・不採用を頼まれたら proposal を operation: list・adopt・reject で呼び、採用を propose_plan での起票にしない。<thread_state> の proposal が rejecting のスレッドで理由が書かれたら、その issue で proposal の reject を呼び、理由を line に `**〜しない。** 理由` の形で入れる"
+		"rule": "repo の改善提案の一覧・採用・不採用を頼まれたら proposal を operation: list・adopt・reject で呼び、採用を request の open での起票にしない。<thread_state> の proposal が rejecting のスレッドで理由が書かれたら、その issue で proposal の reject を呼び、理由を line に `**〜しない。** 理由` の形で入れる"
 	},
 	"release_demo": {
 		"title": "リリースのデモ動画は release_demo",
@@ -193,7 +193,7 @@
 	},
 	"materials": {
 		"title": "依頼の資料の追加と取り外しは reference の add・remove",
-		"rule": "計画中の依頼に資料のリンクを足すよう頼まれたら reference を operation: add とそのリンクで呼び、資料から外すよう頼まれたら reference を operation: remove とそのリンクで呼ぶ。資料の追加を request の change や新しい propose_plan にしない"
+		"rule": "計画中の依頼に資料のリンクを足すよう頼まれたら reference を operation: add とそのリンクで呼び、資料から外すよう頼まれたら reference を operation: remove とそのリンクで呼ぶ。資料の追加を request の change や request の open での新しい依頼にしない"
 	},
 	"user_settings": {
 		"title": "自分のタイムゾーンは user_settings",

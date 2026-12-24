@@ -87,7 +87,6 @@ export const UNATTENDED_RULES = {
 	},
 	mail_watch: null,
 	request: null,
-	propose_plan: null,
 	proposal: null,
 	release_demo: null,
 	access: null,

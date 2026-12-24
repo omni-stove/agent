@@ -65,7 +65,6 @@ export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
  * `ConversationToolName`, so a new tool does not compile until it says what the help shows of it.
  */
 export const HELP_ENTRIES = {
-	propose_plan: { section: "dev" },
 	request: { section: "dev" },
 	ask_repo: { section: "dev" },
 	reference: { section: "dev" },
@@ -120,6 +119,7 @@ export type HelpChannel = { repo: RepoName } | { repo: null; reason: string };
 
 /** What an extra line of the help tells of that can be done in some turns only ({@link HelpScope.abilities}). */
 export type HelpAbility =
+	| "open_requests"
 	| "read_links"
 	| "read_meeting_transcripts"
 	| "search_x"

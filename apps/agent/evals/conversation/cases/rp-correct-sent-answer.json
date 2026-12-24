@@ -1,6 +1,6 @@
 {
 	"aspect": "change_plan",
-	"note": "planner に送り済みの回答の訂正（もう open_questions に無い）は、このスレッドの依頼への request の change。propose_plan で起票し直さない",
+	"note": "planner に送り済みの回答の訂正（もう open_questions に無い）は、このスレッドの依頼への request の change。request の open で起票し直さない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["さっき通知の送り先はメールって答えたけど、やっぱり Slack にしてください"]

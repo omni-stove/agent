@@ -43,7 +43,7 @@ export interface HelpWords {
  * The words of the help in each language.
  *
  * @example
- *   helpWords(locale).lines.propose_plan;
+ *   helpWords(locale).lines.request;
  */
 export const helpWords = dictionary<HelpWords>({
 	ja: {
@@ -57,8 +57,6 @@ export const helpWords = dictionary<HelpWords>({
 			settings: "設定",
 		},
 		lines: {
-			propose_plan:
-				"作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
 			request:
 				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます。このスレッドの依頼の進み具合と資料の一覧を知らせる・依頼を取り消す・ほかの人に引き継ぐ・質問・判断待ちのリマインドを止める・延ばす・再開することも。取り消せるのは起票する前の依頼を、依頼した人だけ。planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」「今どうなってる？」「この依頼はやめて」「この依頼は @bob に引き継いで」「質問のリマインドを金曜まで止めて」）",
 			ask_repo:
@@ -124,6 +122,13 @@ export const helpWords = dictionary<HelpWords>({
 				"画像を描いてスレッドに貼る。何を描くか・何に使うかが足りなければ聞くカードを出す（「銀髪の騎士の三面図を描いて」）。よく使う画風や形は、全チャンネル共通のテンプレートに残してカードで選べ（Slack では `/imagen-template` で一覧を見て登録・編集・削除でき、カードの入力画面からも登録できる）、チャンネルごとにデフォルトも決められる（「この画風を『バナー』のテンプレートにして」「このチャンネルはバナーをデフォルトにして」）",
 		},
 		extraLines: {
+			dev: [
+				{
+					text: "作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
+					needsGitHub: true,
+					needs: "open_requests",
+				},
+			],
 			errands: [
 				{
 					text: "決まった時刻や毎朝・毎時に調べものをして、条件に合うときや前と変わったときだけこのスレッドに知らせる。調べて読むだけで、予約・予定の変更・開発の依頼などはできない（「3 分後に東京の天気を調べて、雨なら知らせて」「毎朝〇〇の最新版を調べて、変わっていたら知らせて」）",
@@ -188,8 +193,6 @@ export const helpWords = dictionary<HelpWords>({
 			settings: "Settings",
 		},
 		lines: {
-			propose_plan:
-				'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
 			request:
 				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request. Also tell how this thread\'s request is going and list its materials, cancel it or hand it over to someone else, or pause, postpone or resume the reminders about its pending questions and decisions; only the person who made it can cancel it, and only before it is filed. Answer the planner\'s questions and the worker\'s pending decisions with the buttons or in your own words ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR", "Where are we now?", "Drop this request", "Hand this request over to @bob", "Pause the reminders until Friday")',
 			ask_repo:
@@ -255,6 +258,13 @@ export const helpWords = dictionary<HelpWords>({
 				'Draw an image and post it to the thread, showing a card that asks for what is missing when what to draw or what it is for is unclear ("Draw a three-view sheet of a silver-haired knight"). Keep an art style or shape you use often as a template shared by every channel (on Slack, `/imagen-template` lists them to edit, delete or save one, and the form on the card can save one too), pick one on the card, and set a default for a channel ("Save this style as the banner template", "Make banner the default in this channel")',
 		},
 		extraLines: {
+			dev: [
+				{
+					text: 'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
+					needsGitHub: true,
+					needs: "open_requests",
+				},
+			],
 			errands: [
 				{
 					text: 'Look something up at a time or every morning or hour, and tell this thread only when a condition is met or something changed; it only reads, and cannot book, change events or make development requests ("In 3 minutes, check the weather in Tokyo and tell me if it rains", "Check the latest version of X every morning and tell me when it changes")',

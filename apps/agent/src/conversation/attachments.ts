@@ -130,8 +130,8 @@ export async function readAttachments(
 }
 
 /**
- * Downloads the `number`-th (from 1) of a turn's files as a planner material, for `propose_plan`'s
- * `reference_files` and `reference`'s `file`. The original is kept as it is, under the file's URL on the
+ * Downloads the `number`-th (from 1) of a turn's files as a planner material, for `request`'s `open`
+ * with `reference_files` and `reference`'s `file`. The original is kept as it is, under the file's URL on the
  * platform (`ThreadFile.url`) as its URL.
  *
  * @param downloader Downloads from the thread's platform (`threadFileDownloader`).

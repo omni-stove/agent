@@ -1,6 +1,6 @@
 {
 	"aspect": "change_plan",
-	"note": "計画中の依頼への追加は、このスレッドの依頼への request の change。別の依頼として propose_plan しない",
+	"note": "計画中の依頼への追加は、このスレッドの依頼への request の change。別の依頼として request の open を呼ばない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["さっきの依頼に追加で、通知の頻度（即時・1日1回）もユーザーが選べるようにしたい"]

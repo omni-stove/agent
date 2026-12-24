@@ -118,7 +118,7 @@ export interface ReferenceToolDeps {
  *   time it plans. It does not plan again: the material stops counting from the next planner run, whatever starts
  *   it. Only a registered user may.
  *
- * Materials given with the request itself go through `propose_plan`'s `reference_urls` instead.
+ * Materials given with the request itself go through `request`'s `open` with `reference_urls` instead.
  *
  * The input schema follows `deps.issue`: with the parent issue, `operation` offers `add` and `remove`, and not
  * `read`; with a reason, it offers `read` alone, `file` is not shown, and the tool is marked read-only. Register it in

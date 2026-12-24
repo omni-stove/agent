@@ -817,7 +817,7 @@ export class ThreadSession {
 			openRequestId,
 		);
 		await this.#recordUsage([...usage, ...promptUsage], () => {
-			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
+			// The request is read after the turn, so that the parent issue `request`'s `open` just created is counted.
 			const target = this.#usageTarget();
 			if (target.issueNumber !== null) {
 				return target;

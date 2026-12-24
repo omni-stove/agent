@@ -14,7 +14,7 @@ export const PROPOSAL_LABEL = "proposal";
  * Files a request as a parent issue labelled {@link PLANNING_LABEL}, which starts the planner on it.
  *
  * The planner reads the issue body as the request, so the body is the proposal the thread decided (see
- * `REQUEST_DESCRIPTION` in propose-plan.ts), followed by a link back to the thread for people and for
+ * `REQUEST_DESCRIPTION` in request-open.ts), followed by a link back to the thread for people and for
  * `findRelatedRequests`, and for an English thread by {@link ENGLISH_THREAD_INSTRUCTION}.
  *
  * @param input `title` is the issue title; `request` the decided proposal; `threadUrl` the permalink of the

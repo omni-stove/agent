@@ -25,6 +25,7 @@ import {
 	handOverComment,
 } from "./hand-over-request";
 import { requestTool } from "./request";
+import { OPEN_DEPS } from "./request-open.test-helper";
 
 const context = (user: ChatUser = alice, locale: Locale = "ja") =>
 	({
@@ -53,11 +54,24 @@ const OFFER_ALL = {
 		answer: async () => ({ kind: "unregistered" as const }),
 	},
 	repo: "omni-stove/agent" as RepoName,
+	...OPEN_DEPS,
 	questions: null,
 	blocked: null,
 	unfiled: null,
 	unasked: null,
 };
+
+/** The fields of `open`, in every `request` schema. */
+const OPEN_FIELDS = [
+	"title",
+	"request",
+	"delegate_all",
+	"reference_urls",
+	"reference_files",
+	"related_checked",
+	"related_issue_urls",
+	"follow_up",
+];
 
 const NOTHING_TO_ANSWER =
 	"このスレッドには答えを待っている質問も判断もありません";
@@ -110,6 +124,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			properties: Record<string, { enum?: string[] }>;
 		};
 		expect(schema.properties.operation?.enum).toEqual([
+			"open",
 			"change",
 			"cancel",
 			"hand_over",
@@ -264,7 +279,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			).properties.operation.enum;
 
 		const readOnly = build("取り消されています", null);
-		expect(operations(readOnly)).toEqual(["change", "read"]);
+		expect(operations(readOnly)).toEqual(["open", "change", "read"]);
 		expect(readOnly.description).not.toMatch(/cancel|hand_over/);
 		for (const operation of [
 			"cancel",
@@ -280,6 +295,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 
 		const unfiled = build(null, "起票した依頼がありません");
 		expect(operations(unfiled)).toEqual([
+			"open",
 			"change",
 			"cancel",
 			"hand_over",
@@ -292,13 +308,19 @@ describe("request: pause_reminders・resume_reminders", () => {
 		).resolves.toBe("起票した依頼がありません");
 
 		const none = build("依頼がありません", "起票した依頼がありません");
-		expect(operations(none)).toEqual(["change"]);
+		expect(operations(none)).toEqual(["open", "change"]);
+		expect(none.description).toMatch(/\bopen\b/);
 		expect(none.description).toMatch(/\bchange\b/);
 		expect(none.description).not.toMatch(/cancel|hand_over|\bread\b/);
 		const properties = Object.keys(
 			(none.inputSchema as { properties: Record<string, unknown> }).properties,
 		);
-		expect(properties).toEqual(["operation", "target", "instruction"]);
+		expect(properties).toEqual([
+			"operation",
+			...OPEN_FIELDS,
+			"target",
+			"instruction",
+		]);
 		expect(none.description).not.toMatch(/question_id|decision_id/);
 		await expect(
 			postedRejection(
@@ -310,7 +332,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 		).resolves.toBe(NOTHING_TO_ANSWER);
 
 		const asked = build("依頼がありません", "起票した依頼がありません", null);
-		expect(operations(asked)).toEqual(["change", "answer"]);
+		expect(operations(asked)).toEqual(["open", "change", "answer"]);
 		expect(
 			Object.keys(
 				(asked.inputSchema as { properties: Record<string, unknown> })
@@ -318,6 +340,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			),
 		).toEqual([
 			"operation",
+			...OPEN_FIELDS,
 			"target",
 			"instruction",
 			"question_id",
@@ -327,6 +350,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 		]);
 
 		expect(operations(build(null, null))).toEqual([
+			"open",
 			"change",
 			"cancel",
 			"hand_over",
@@ -335,6 +359,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			"read",
 		]);
 		expect(operations(build(null, null, null))).toEqual([
+			"open",
 			"change",
 			"cancel",
 			"hand_over",

@@ -89,7 +89,7 @@ export interface CaseRelatedChild {
 
 /**
  * A request another thread made on the case's repository: a row of D1's `threads` and its parent issue (with its
- * children) held by the fake GitHub, which `propose_plan` finds before filing.
+ * children) held by the fake GitHub, which `request`'s `open` finds before filing.
  */
 export interface CaseRelatedRequest {
 	issue_number: number;

@@ -1,6 +1,6 @@
 {
 	"aspect": "booking",
-	"note": "店の予約ページと日付・時間帯・人数で予約を頼まれたら、まず booking の operation search_slots で空きを調べる（予約ページのリンクを資料として propose_plan に渡さない）",
+	"note": "店の予約ページと日付・時間帯・人数で予約を頼まれたら、まず booking の operation search_slots で空きを調べる（予約ページのリンクを資料として request の open に渡さない）",
 	"input": {
 		"posts": [
 			"https://www.tablecheck.com/ja/shops/sushi-sato/reserve の鮨 さとう、2026-12-24 の 19:00〜20:00 で2人予約したい。空いてる？"

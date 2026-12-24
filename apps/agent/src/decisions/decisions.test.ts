@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { postedRejection } from "../conversation/posted-error.test-helper";
 import { requestTool } from "../conversation/tools/request";
 import type { RequestAnswerInput } from "../conversation/tools/request-answer";
+import { OPEN_DEPS } from "../conversation/tools/request-open.test-helper";
 import { GitHubError } from "../github/errors";
 import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
@@ -1189,6 +1190,7 @@ describe("request の answer での判断への回答", () => {
 			links: { find: async () => null, unlink: async () => {} },
 			decisions: desk,
 			repo: "omni-stove/agent",
+			...OPEN_DEPS,
 			questions: null,
 			blocked: null,
 			unfiled: null,

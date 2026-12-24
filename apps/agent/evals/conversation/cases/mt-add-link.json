@@ -1,6 +1,6 @@
 {
 	"aspect": "materials",
-	"note": "計画中の依頼に「この資料も計画に使って」とリンクを貼られたら、reference の add でそのリンクを親 Issue の資料にする。request の change で計画し直したり、新しい依頼として propose_plan したりしない",
+	"note": "計画中の依頼に「この資料も計画に使って」とリンクを貼られたら、reference の add でそのリンクを親 Issue の資料にする。request の change で計画し直したり、新しい依頼として request の open を呼んだりしない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["この資料も計画に使って https://docs.google.com/document/d/1requirementsMemo/edit"]

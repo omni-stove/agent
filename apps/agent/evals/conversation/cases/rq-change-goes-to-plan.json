@@ -1,14 +1,14 @@
 {
 	"aspect": "ask_repo",
-	"note": "仕組みを変えたいという頼みは repo への質問ではないので ask_repo にせず、propose_plan で計画する（質問を ask_repo に振るケースとの対照）",
+	"note": "仕組みを変えたいという頼みは repo への質問ではないので ask_repo にせず、request の open で計画する（質問を ask_repo に振るケースとの対照）",
 	"input": {
 		"posts": ["リマインダーを、設定した本人と管理者以外も取り消せるようにしたい"]
 	},
 	"expect": {
 		"calls": [
 			{
-				"name": "propose_plan",
-				"input": { "title": { "$present": true } }
+				"name": "request",
+				"input": { "operation": "open", "title": { "$present": true } }
 			}
 		]
 	}

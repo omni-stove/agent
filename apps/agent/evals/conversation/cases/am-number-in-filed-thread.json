@@ -1,6 +1,6 @@
 {
 	"aspect": "change_issue",
-	"note": "起票済みのスレッドで子 Issue を番号で指して手順の誤りを言われたら、その Issue を target にした request の change。propose_plan にしない",
+	"note": "起票済みのスレッドで子 Issue を番号で指して手順の誤りを言われたら、その Issue を target にした request の change。request の open にしない",
 	"input": {
 		"request": { "status": "filed" },
 		"issues": [

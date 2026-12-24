@@ -111,7 +111,7 @@ describe("ThreadSession.runUnattended", () => {
 		);
 		expect(tools).toContain("stay_silent");
 		expect(tools).not.toContain("reminder");
-		expect(tools).not.toContain("propose_plan");
+		expect(tools).not.toContain("request");
 		expect(t.metrics.usages).toEqual([
 			expect.objectContaining({
 				source: "conversation",

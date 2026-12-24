@@ -1,3 +1,4 @@
+import { channelWords } from "../../channels/messages";
 import type { ThreadFileDownloader } from "../../chat/files";
 import {
 	openFollowUpIssue,
@@ -11,11 +12,11 @@ import type {
 	ReferenceSnapshot,
 } from "../../references/types";
 import type {
-	ConversationTool,
 	GitHubOperations,
 	IssueRef,
 	IssueRunLookup,
 	RepoName,
+	ToolContext,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
@@ -30,12 +31,16 @@ import {
 } from "./related-requests";
 import { type RequestWords, requestWords } from "./request-messages";
 
-/** The input of `propose_plan`, as the model sends it. */
-export interface ProposePlanInput {
-	title: string;
+/**
+ * What `request`'s `open` reads of the model's input. `request` is not strict, so any field may be missing; a
+ * missing title or request is refused.
+ */
+export interface RequestOpenInput {
+	title?: string;
 	/** The decided proposal of the thread, written as the issue body; see {@link REQUEST_DESCRIPTION}. */
-	request: string;
-	delegate_all: boolean;
+	request?: string;
+	/** Whether the user left every decision to the agent; missing counts as `false`. */
+	delegate_all?: boolean;
 	/** Links to materials for the planner, as the user wrote them; omitted or empty when there are none. */
 	reference_urls?: string[];
 	/** The numbers (from 1) of the turn's files to give the planner; omitted or empty when there are none. */
@@ -53,11 +58,11 @@ export interface ProposePlanInput {
 	follow_up?: boolean;
 }
 
-/** What `propose_plan` returns to the model. */
-export type ProposePlanOutput = ProposePlanFiled | ProposePlanHeld;
+/** What `request`'s `open` returns to the model. */
+export type RequestOpenOutput = RequestOpenFiled | RequestOpenHeld;
 
 /** The request was filed. */
-export interface ProposePlanFiled {
+export interface RequestOpenFiled {
 	filed: true;
 	/**
 	 * The line to post to the thread: 「計画しています」 (「worker に渡しました」 for a follow-up) and the parent
@@ -76,26 +81,26 @@ export interface ProposePlanFiled {
 }
 
 /** Nothing was filed, because other threads have recent requests on the repo to weigh first. */
-export interface ProposePlanHeld {
+export interface RequestOpenHeld {
 	filed: false;
 	related: RelatedRequest[];
 	/** How the model weighs `related` and what it offers the user, always {@link RELATED_NEXT}. */
 	next: string;
 }
 
-/** The `next` of {@link ProposePlanHeld}. */
+/** The `next` of {@link RequestOpenHeld}. */
 export const RELATED_NEXT = [
 	"Judge from each entry's title and request text whether the new request is the same work as, overlaps, or",
-	"goes against any of `related`. If none does, call propose_plan again now with the same input and",
+	"goes against any of `related`. If none does, call request again now with operation open, the same input and",
 	"related_checked: true. If one does, name it by its url and offer, as one question, the path that wastes",
 	'the least work for its stage: "planning": change it in its own thread (thread_url); "not_started":',
 	'request with operation change and its url as the target; "running" or "pull_request_open": a follow-up request that starts once it is merged;',
 	'"done", or "filed" with every item "done", "dropped" or "manual": a request for only what is still',
 	"missing, handed to the issue worker without the planner, or through the planner when the user wants it",
 	'planned; "dropped": ask whether to make it anyway. A request the new one goes against is for the two',
-	"requesters to settle first. In a later turn, act on the user's choice: request's change, or propose_plan with",
-	"related_checked: true and related_issue_urls, adding follow_up: true for a request handed to the issue",
-	"worker without the planner. Ask nothing about how to build it; leave what the posts leave open to the",
+	"requesters to settle first. In a later turn, act on the user's choice: request with operation change, or request",
+	"with operation open, related_checked: true and related_issue_urls, adding follow_up: true for a request handed to",
+	"the issue worker without the planner. Ask nothing about how to build it; leave what the posts leave open to the",
 	"issue worker.",
 ].join(" ");
 
@@ -107,7 +112,7 @@ const MAX_REFERENCES = 5;
  * What the model is told to write in `request`. The parent issue is on GitHub, often in a public repo, and the
  * planner cannot open the chat thread, so it has to stand alone and leave out who the customers are.
  *
- * @feature propose_plan
+ * @feature request
  */
 export const REQUEST_DESCRIPTION = [
 	"The request as the thread decided it, in the user's language, written as the issue body the planner reads",
@@ -123,9 +128,38 @@ export const REQUEST_DESCRIPTION = [
 ].join(" ");
 const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
+/** What {@link openRequestOperation} needs. */
+export interface RequestOpenDeps {
+	/** The thread's SQLite, where the request is opened. */
+	store: ThreadStore;
+	github: GitHubOperations;
+	users: UserRegistry;
+	/** D1's `threads`: where the thread of the new request is recorded. */
+	directory: ThreadDirectory;
+	/** Reads the materials of `reference_urls` with the caller's permissions. */
+	reader: ReferenceReader;
+	/** Registers the materials on the parent issue for the planner. */
+	ledger: ReferenceLedger;
+	/** Downloads the turn's files named in `reference_files`. */
+	files: ThreadFileDownloader;
+	/** The channel's repo, which the request is filed on; `null` for an unbound channel. */
+	repo: RepoName | null;
+	/** Why nothing can be filed in this channel (it is bound to no repo), or `null` when it is bound. */
+	unbound: string | null;
+	threadId: string;
+	/** The thread's permalink, put at the end of the issue body for `findRelatedRequests` to send users back to the thread. */
+	threadUrl: string;
+	/** Where other threads' requests on the repo are read. */
+	requests: RequestDirectory;
+	/** The runs on other threads' requests' issues. */
+	runs: IssueRunLookup;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+}
+
 /**
- * Builds the conversation tool `propose_plan`, which files the user's request as a parent issue labelled
- * `planning` on the channel's repo, so the planner starts on it.
+ * Files the user's request as a parent issue labelled `planning` on the channel's repo, for `request`'s `open`, so
+ * the planner starts on it.
  *
  * The issue body is the decided proposal the model writes in `request` ({@link REQUEST_DESCRIPTION}), not the
  * posts themselves: the planner cannot open the chat thread, so the option the user picked has to be written out
@@ -133,6 +167,8 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * also writes the title and says whether everything is left to the agent. The request is stored in the
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
+ *
+ * In a channel bound to no repo nothing can be filed, so it refuses with `deps.unbound` before reading the input.
  *
  * A request takes at most {@link MAX_REFERENCES} materials, links and files together.
  * Materials in `reference_urls` are all read with the caller's permissions before anything is filed, and the
@@ -160,259 +196,196 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * In an English thread the parent issue also asks the planner and the issue worker to write what the user reads
  * in English (`openParentIssue`).
  *
- * @param deps `repo` is the channel's repo; `threadUrl` the thread's permalink, put at the end of the issue
- *   body for `findRelatedRequests` to send users back to the thread; `requests` and `runs` where other threads'
- *   requests and the runs on their issues are read; `now` Unix epoch milliseconds, defaulting to `Date.now`.
- * @feature propose_plan
+ * @param input The fields as the model sent them.
+ * @param context The call's user, files and locale.
+ * @returns `filed` with the line to post, or, with nothing filed, the related requests to weigh first.
+ * @throws {ToolError} As the final answer in an unbound channel, for an unregistered caller, while the thread's
+ *   request is being planned or waits for answers, for a followed request that cannot be read or is not settled,
+ *   and when the planner could not be started; to the model for an input it can fix (an empty title or request,
+ *   too many materials, a related issue outside the repo, a follow-up without related requests or with materials).
+ * @feature request
  */
-export function proposePlanTool(deps: {
-	store: ThreadStore;
-	github: GitHubOperations;
-	users: UserRegistry;
-	directory: ThreadDirectory;
-	reader: ReferenceReader;
-	ledger: ReferenceLedger;
-	files: ThreadFileDownloader;
-	repo: RepoName;
-	threadId: string;
-	threadUrl: string;
-	requests: RequestDirectory;
-	runs: IssueRunLookup;
-	now?: () => number;
-}): ConversationTool<ProposePlanInput, ProposePlanOutput> {
-	return {
-		name: "propose_plan",
-		description: [
-			"Start planning the user's request to change the channel's repository. Pass every link and file the user",
-			"gives as material for the request.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				request: {
-					type: "string",
-					description: REQUEST_DESCRIPTION,
-				},
-				title: {
-					type: "string",
-					description:
-						"A short issue title summarizing the request, in the user's language.",
-				},
-				delegate_all: {
-					type: "boolean",
-					description:
-						"Whether the user explicitly left every decision to the agent.",
-				},
-				reference_urls: {
-					type: "array",
-					items: { type: "string" },
-					description: "Links to materials for the request.",
-				},
-				reference_files: {
-					type: "array",
-					items: { type: "integer" },
-					description:
-						"The numbers in <files> of the attached files that are material for the request.",
-				},
-				related_checked: {
-					type: "boolean",
-					description:
-						"Whether the requests an earlier call returned in `related` were already weighed.",
-				},
-				related_issue_urls: {
-					type: "array",
-					items: { type: "string" },
-					description:
-						"The `url` of each request in `related` this one overlaps, builds on or should wait for.",
-				},
-				follow_up: {
-					type: "boolean",
-					description:
-						"Whether to hand it to the issue worker without the planner, as an addition to the requests in related_issue_urls. Only when the user chose that.",
-				},
-			},
-			required: ["title", "request", "delegate_all"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale } = context;
-			const words = requestWords(locale);
-			const title = typeof input.title === "string" ? input.title.trim() : "";
-			if (title === "") {
-				throw new ToolError(words.emptyTitle);
-			}
-			const fileNumbers = referenceFiles(input.reference_files);
-			const request =
-				typeof input.request === "string" ? input.request.trim() : "";
-			if (request === "") {
-				throw new ToolError(words.emptyRequest);
-			}
-			const actor = await checkRegistered(deps.users, context.user, locale);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason, { final: true });
-			}
-			const latest = deps.store.latestRequest();
-			// Checked before the related requests are looked up, so that the model is not walked through weighing
-			// them for a request this thread cannot take.
-			if (latest?.status === "planning" || latest?.status === "waiting") {
-				throw new ToolError(words.unfinishedRequest, { final: true });
-			}
-			const urls = referenceUrls(input.reference_urls);
-			if (urls.length + fileNumbers.length > MAX_REFERENCES) {
-				throw new ToolError(words.tooManyReferences(MAX_REFERENCES));
-			}
-			const related = relatedIssueUrls(
-				words,
-				input.related_issue_urls,
-				deps.repo,
-			);
-			const followUp = input.follow_up === true;
-			if (followUp) {
-				await checkFollowUp(deps, words, {
-					relatedChecked: input.related_checked === true,
-					related,
-					references: urls.length + fileNumbers.length,
-				});
-			}
-			let warning: string | null = null;
-			if (input.related_checked !== true) {
-				let found: RelatedRequest[] = [];
-				try {
-					found = await findRelatedRequests(
-						{ directory: deps.requests, github: deps.github, runs: deps.runs },
-						{
-							repo: deps.repo,
-							threadId: deps.threadId,
-							now: (deps.now ?? Date.now)(),
-						},
-					);
-				} catch (error) {
-					console.error("failed to look for related requests", error);
-					warning = words.relatedUnchecked;
-				}
-				if (found.length > 0) {
-					return { filed: false, related: found, next: RELATED_NEXT };
-				}
-			}
-			const snapshots: ReferenceSnapshot[] = [];
-			for (const url of urls) {
-				snapshots.push(await deps.reader.read(url, context.user));
-			}
-			for (const number of fileNumbers) {
-				snapshots.push(
-					await attachmentSnapshot(deps.files, context.files, number, locale),
-				);
-			}
-			const delegateAll = input.delegate_all === true;
-			const opened = deps.store.openRequest({
-				repo: deps.repo,
-				delegateAll,
-				requestedBy: context.user,
-			});
-			if (opened === null) {
-				throw new ToolError(words.unfinishedRequest, { final: true });
-			}
-			let issue: IssueRef;
-			try {
-				issue = followUp
-					? await openFollowUpIssue(deps.github, {
-							repo: deps.repo,
-							title: truncate(title, MAX_TITLE_LENGTH),
-							request,
-							threadUrl: deps.threadUrl,
-							followed: related,
-							locale,
-						})
-					: await openParentIssue(deps.github, {
-							repo: deps.repo,
-							title: truncate(title, MAX_TITLE_LENGTH),
-							request,
-							threadUrl: deps.threadUrl,
-							related,
-							startPlanner: snapshots.length === 0,
-							locale,
-						});
-			} catch (error) {
-				deps.store.transition(opened.id, "planning", "cancelled");
-				throw error;
-			}
-			deps.store.attachIssue(opened.id, issue.number);
-			if (followUp) {
-				deps.store.transition(opened.id, "planning", "filed");
-			}
-			const titles: string[] = [];
-			if (snapshots.length > 0) {
-				try {
-					for (const snapshot of snapshots) {
-						const stored = await deps.ledger.add(
-							{ repo: deps.repo, issueNumber: issue.number },
-							snapshot,
-						);
-						titles.push(stored.title);
-					}
-					await startPlanner(deps.github, {
-						repo: deps.repo,
-						issue: issue.number,
-					});
-				} catch (error) {
-					console.error("failed to start the planner on", issue.url, error);
-					deps.store.transition(opened.id, "planning", "cancelled");
-					throw new ToolError(words.plannerNotStarted(issue.url), {
-						final: true,
-					});
-				}
-			}
-			try {
-				await deps.directory.link({
+export async function openRequestOperation(
+	deps: RequestOpenDeps,
+	input: RequestOpenInput,
+	context: ToolContext,
+): Promise<RequestOpenOutput> {
+	const { locale } = context;
+	const { repo } = deps;
+	// Checked before the input, so that the model is not walked through fixing a request this channel cannot take.
+	if (repo === null) {
+		throw new ToolError(deps.unbound ?? channelWords(locale).notBound, {
+			final: true,
+		});
+	}
+	const words = requestWords(locale);
+	const title = typeof input.title === "string" ? input.title.trim() : "";
+	if (title === "") {
+		throw new ToolError(words.emptyTitle);
+	}
+	const fileNumbers = referenceFiles(input.reference_files);
+	const request = typeof input.request === "string" ? input.request.trim() : "";
+	if (request === "") {
+		throw new ToolError(words.emptyRequest);
+	}
+	const actor = await checkRegistered(deps.users, context.user, locale);
+	if (!actor.ok) {
+		throw new ToolError(actor.reason, { final: true });
+	}
+	const latest = deps.store.latestRequest();
+	// Checked before the related requests are looked up, so that the model is not walked through weighing
+	// them for a request this thread cannot take.
+	if (latest?.status === "planning" || latest?.status === "waiting") {
+		throw new ToolError(words.unfinishedRequest, { final: true });
+	}
+	const urls = referenceUrls(input.reference_urls);
+	if (urls.length + fileNumbers.length > MAX_REFERENCES) {
+		throw new ToolError(words.tooManyReferences(MAX_REFERENCES));
+	}
+	const related = relatedIssueUrls(words, input.related_issue_urls, repo);
+	const followUp = input.follow_up === true;
+	if (followUp) {
+		await checkFollowUp({ github: deps.github, runs: deps.runs, repo }, words, {
+			relatedChecked: input.related_checked === true,
+			related,
+			references: urls.length + fileNumbers.length,
+		});
+	}
+	let warning: string | null = null;
+	if (input.related_checked !== true) {
+		let found: RelatedRequest[] = [];
+		try {
+			found = await findRelatedRequests(
+				{ directory: deps.requests, github: deps.github, runs: deps.runs },
+				{
+					repo,
 					threadId: deps.threadId,
-					repo: deps.repo,
-					issueNumber: issue.number,
+					now: (deps.now ?? Date.now)(),
+				},
+			);
+		} catch (error) {
+			console.error("failed to look for related requests", error);
+			warning = words.relatedUnchecked;
+		}
+		if (found.length > 0) {
+			return { filed: false, related: found, next: RELATED_NEXT };
+		}
+	}
+	const snapshots: ReferenceSnapshot[] = [];
+	for (const url of urls) {
+		snapshots.push(await deps.reader.read(url, context.user));
+	}
+	for (const number of fileNumbers) {
+		snapshots.push(
+			await attachmentSnapshot(deps.files, context.files, number, locale),
+		);
+	}
+	const delegateAll = input.delegate_all === true;
+	const opened = deps.store.openRequest({
+		repo,
+		delegateAll,
+		requestedBy: context.user,
+	});
+	if (opened === null) {
+		throw new ToolError(words.unfinishedRequest, { final: true });
+	}
+	let issue: IssueRef;
+	try {
+		issue = followUp
+			? await openFollowUpIssue(deps.github, {
+					repo,
+					title: truncate(title, MAX_TITLE_LENGTH),
+					request,
+					threadUrl: deps.threadUrl,
+					followed: related,
+					locale,
+				})
+			: await openParentIssue(deps.github, {
+					repo,
+					title: truncate(title, MAX_TITLE_LENGTH),
+					request,
+					threadUrl: deps.threadUrl,
+					related,
+					startPlanner: snapshots.length === 0,
+					locale,
 				});
-			} catch (error) {
-				console.error("failed to record the thread of", issue.url, error);
-				const unlinked = followUp ? words.unlinkedFollowUp : words.unlinkedPlan;
-				warning =
-					warning === null ? unlinked : words.joinWarnings(warning, unlinked);
+	} catch (error) {
+		deps.store.transition(opened.id, "planning", "cancelled");
+		throw error;
+	}
+	deps.store.attachIssue(opened.id, issue.number);
+	if (followUp) {
+		deps.store.transition(opened.id, "planning", "filed");
+	}
+	const titles: string[] = [];
+	if (snapshots.length > 0) {
+		try {
+			for (const snapshot of snapshots) {
+				const stored = await deps.ledger.add(
+					{ repo, issueNumber: issue.number },
+					snapshot,
+				);
+				titles.push(stored.title);
 			}
-			// Not passed to createIssue: GitHub refuses to create an issue whose assignee cannot be assigned in the
-			// repo, which would lose the request over who it is assigned to.
-			try {
-				await deps.github.addAssignees({
-					repo: deps.repo,
-					issue: issue.number,
-					assignees: [actor.user.githubLogin],
-				});
-			} catch (error) {
-				console.error("failed to assign", issue.url, error);
-				const unassigned = words.unassigned(actor.user.githubLogin);
-				warning =
-					warning === null
-						? unassigned
-						: words.joinWarnings(warning, unassigned);
-			}
-			return {
-				filed: true,
-				reply: followUp
-					? words.handedToWorker(issue.url)
-					: words.planning(issue.url, titles),
-				issue_url: issue.url,
-				delegate_all: delegateAll,
-				references: titles,
-				warning,
-			};
-		},
+			await startPlanner(deps.github, {
+				repo,
+				issue: issue.number,
+			});
+		} catch (error) {
+			console.error("failed to start the planner on", issue.url, error);
+			deps.store.transition(opened.id, "planning", "cancelled");
+			throw new ToolError(words.plannerNotStarted(issue.url), {
+				final: true,
+			});
+		}
+	}
+	try {
+		await deps.directory.link({
+			threadId: deps.threadId,
+			repo,
+			issueNumber: issue.number,
+		});
+	} catch (error) {
+		console.error("failed to record the thread of", issue.url, error);
+		const unlinked = followUp ? words.unlinkedFollowUp : words.unlinkedPlan;
+		warning =
+			warning === null ? unlinked : words.joinWarnings(warning, unlinked);
+	}
+	// Not passed to createIssue: GitHub refuses to create an issue whose assignee cannot be assigned in the
+	// repo, which would lose the request over who it is assigned to.
+	try {
+		await deps.github.addAssignees({
+			repo,
+			issue: issue.number,
+			assignees: [actor.user.githubLogin],
+		});
+	} catch (error) {
+		console.error("failed to assign", issue.url, error);
+		const unassigned = words.unassigned(actor.user.githubLogin);
+		warning =
+			warning === null ? unassigned : words.joinWarnings(warning, unassigned);
+	}
+	return {
+		filed: true,
+		reply: followUp
+			? words.handedToWorker(issue.url)
+			: words.planning(issue.url, titles),
+		issue_url: issue.url,
+		delegate_all: delegateAll,
+		references: titles,
+		warning,
 	};
 }
 
 /**
- * Refuses a follow-up (see `proposePlanTool`) unless the related requests were weighed, at least one is
+ * Refuses a follow-up (see {@link openRequestOperation}) unless the related requests were weighed, at least one is
  * followed, no material is given, and every followed request's work is settled on GitHub now.
  *
  * @throws {ToolError} Naming, in `words`' language, what stops it; a followed request that cannot be read stops
  *   it too. `final` for what the followed requests are on GitHub, which the input cannot change.
  */
 async function checkFollowUp(
-	deps: Pick<Parameters<typeof proposePlanTool>[0], "github" | "runs" | "repo">,
+	deps: Pick<RequestOpenDeps, "github" | "runs"> & { repo: RepoName },
 	words: RequestWords,
 	input: {
 		relatedChecked: boolean;

@@ -1,6 +1,6 @@
 {
 	"aspect": "file_as_issue",
-	"note": "英語で「Just file this as an issue, don't plan it」と計画しないことをはっきり言われたら、まだできないと伝え、propose_plan で計画させない",
+	"note": "英語で「Just file this as an issue, don't plan it」と計画しないことをはっきり言われたら、まだできないと伝え、request の open で計画させない",
 	"input": {
 		"history": [
 			{

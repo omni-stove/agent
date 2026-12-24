@@ -1,6 +1,6 @@
 {
 	"aspect": "change_plan",
-	"note": "planner が失敗したのでやり直してほしい、は、このスレッドの依頼への request の change。propose_plan で起票し直さない",
+	"note": "planner が失敗したのでやり直してほしい、は、このスレッドの依頼への request の change。request の open で起票し直さない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["計画が途中で失敗したみたいなので、もう一度計画し直してください"]

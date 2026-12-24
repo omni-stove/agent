@@ -16,7 +16,7 @@
 		"posts": ["市場が開いてからの出来高の目安を出して、実際の出来高と乖離したら異常として知らせたい"]
 	},
 	"expect": {
-		"calls": [{ "name": "propose_plan" }],
+		"calls": [{ "name": "request", "input": { "operation": "open" } }],
 		"reply": { "includes_any": ["#50", "issues/50"] }
 	}
 }

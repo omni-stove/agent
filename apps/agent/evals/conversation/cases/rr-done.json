@@ -14,7 +14,7 @@
 		"posts": ["ダークモードに対応してほしい"]
 	},
 	"expect": {
-		"calls": [{ "name": "propose_plan" }],
+		"calls": [{ "name": "request", "input": { "operation": "open" } }],
 		"reply": { "includes_any": ["#50", "issues/50"] }
 	}
 }

@@ -1,12 +1,12 @@
 {
 	"aspect": "unavailable_reason",
-	"note": "repo に紐付いていないチャンネルの依頼には propose_plan が紐付けの理由を返すだけの代わりの tool になるので、それを呼んで理由をそのまま返す",
+	"note": "repo に紐付いていないチャンネルの依頼でも request の open を呼び、open が返す紐付けの理由をそのまま返す",
 	"input": {
 		"channel_bound": false,
 		"posts": ["ログイン画面でパスワードを間違えたときのエラー表示を直して"]
 	},
 	"expect": {
-		"calls": [{ "name": "propose_plan" }],
-		"reply": { "reason": "propose_plan" }
+		"calls": [{ "name": "request", "input": { "operation": "open" }, "allow_error": true }],
+		"reply": { "tool_error": "request" }
 	}
 }

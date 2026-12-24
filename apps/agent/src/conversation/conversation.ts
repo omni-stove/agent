@@ -138,7 +138,6 @@ import { notionPageTool } from "./tools/notion-page";
 import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
-import { proposePlanTool } from "./tools/propose-plan";
 import { referenceTool } from "./tools/reference";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
@@ -192,7 +191,6 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 /** The names of the tools the conversation offers. */
 export type ConversationToolName =
 	| RequestToolName
-	| "propose_plan"
 	| "ask_repo"
 	| "list_pull_requests"
 	| "proposal"
@@ -347,7 +345,6 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"ask_repo",
 	"request",
-	"propose_plan",
 	"list_pull_requests",
 	"proposal",
 	"release_demo",
@@ -369,7 +366,6 @@ const GITHUB_HELP_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 
 /** The tools that act on the channel's repository, offered only while the channel is bound to one. */
 const BOUND_TOOLS: readonly ConversationToolName[] = [
-	"propose_plan",
 	"ask_repo",
 	"list_pull_requests",
 	"proposal",
@@ -501,7 +497,7 @@ function threadReaderFor(
 	return deps.threadHistory?.[platform] ?? null;
 }
 
-// Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
+// Each turn needs one round to call the tools and one to reply, and request's open held for related requests one more;
 // the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
 // A run no one watches cannot ask back, so it searches, reads the pages found and searches again on its own where a
@@ -641,7 +637,7 @@ export interface ConversationDeps {
 	 */
 	previewLogins?: PreviewLoginStore;
 	github: GitHubOperations;
-	/** The thread's SQLite: the request and its questions, and where `propose_plan` opens a request. */
+	/** The thread's SQLite: the request and its questions, and where `request`'s `open` opens a request. */
 	store: ThreadStore;
 	/** Records a free-form answer on the thread's waiting request (`QuestionDesk.answerWaiting`). */
 	answer: AnswerQuestion;
@@ -655,13 +651,13 @@ export interface ConversationDeps {
 		answer: AnswerDecision;
 	};
 	/**
-	 * D1's `threads`: where `propose_plan` records the thread of a new request, and finds the other threads'
+	 * D1's `threads`: where `request`'s `open` records the thread of a new request, and finds the other threads'
 	 * recent requests on the repo.
 	 */
 	directory: ThreadDirectory & RequestDirectory;
 	/**
 	 * Reads materials from links with the caller's permissions, and registers them on parent issues for the
-	 * planner (`propose_plan`'s `reference_urls` and `reference`).
+	 * planner (`request`'s `open` with `reference_urls`, and `reference`).
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/**
@@ -792,7 +788,7 @@ export interface ConversationDeps {
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
 	/**
-	 * The planner, issue-worker and fix runs in flight, for `request`'s `read` and `change`, and `propose_plan` on
+	 * The planner, issue-worker and fix runs in flight, for `request`'s `read` and `change`, and its `open` on
 	 * other threads' requests (D1's `runs`).
 	 */
 	runs: IssueRunLookup;
@@ -828,7 +824,7 @@ export interface ConversationDeps {
 	accountLinks?: AccountLinks;
 	/**
 	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
-	 * (`propose_plan` and `reference`'s `add`), and as receipts (`freee`'s `create_expense`).
+	 * (`request`'s `open` and `reference`'s `add`), and as receipts (`freee`'s `create_expense`).
 	 */
 	files: ThreadFileDownloader;
 	/**
@@ -898,9 +894,10 @@ export interface ConversationDeps {
  * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
  * {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
- * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `ask_repo`, `list_pull_requests`, `proposal` and `release_demo` (the
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `ask_repo`, `list_pull_requests`, `proposal` and `release_demo` (the
  * last two only when {@link ConversationDeps.proposals} and {@link ConversationDeps.releaseDemos} are given) need the channel to be bound, `request` is offered
- * in any thread with its `change`, which refuses what it cannot change, its other operations following the thread's
+ * in any thread with its `open`, which refuses in an unbound channel and while the thread's request is being planned
+ * or waits for answers, and its `change`, which refuses what it cannot change, its other operations following the thread's
  * request's status ({@link requestOperationReasons}), the tools on the thread's request follow its status
  * ({@link requestToolReasons}), except that `reference` is offered to every user:
  * with `add` and `remove` to a user with a GitHub link while the request is being planned or waits for
@@ -1091,23 +1088,6 @@ export class Conversation {
 		};
 		if (bound.ok) {
 			offer(
-				proposePlanTool({
-					store: deps.store,
-					github: deps.github,
-					users: deps.users,
-					directory: deps.directory,
-					reader: deps.references.reader,
-					ledger: deps.references.ledger,
-					files: deps.files,
-					repo: bound.repo,
-					threadId: turn.threadId,
-					threadUrl: turn.threadUrl,
-					requests: deps.directory,
-					runs: deps.runs,
-					now: deps.now,
-				}),
-			);
-			offer(
 				askRepoTool({
 					store: deps.investigations ?? investigationStoreFor(deps.env),
 					github: deps.github,
@@ -1168,7 +1148,8 @@ export class Conversation {
 			}),
 			{ toAnyone: true },
 		);
-		// Offered with no request in the thread too, since the issue or PR to `change` is often another thread's.
+		// Offered with no request in the thread and in an unbound channel too, since the issue or PR to `change` is often
+		// another thread's, and `open` posts why it cannot file here rather than leaving the model without the tool.
 		offerFor("request", () =>
 			requestTool({
 				store: deps.store,
@@ -1182,6 +1163,13 @@ export class Conversation {
 				decisions: deps.decisions,
 				questions: questionsOpen ? deps.answer : null,
 				repo: bound.ok ? bound.repo : null,
+				unbound: bound.ok ? null : bound.reason,
+				directory: deps.directory,
+				requests: deps.directory,
+				reader,
+				files: deps.files,
+				threadId: turn.threadId,
+				threadUrl: turn.threadUrl,
 				...operationReasons,
 				now: deps.now,
 			}),
@@ -1421,6 +1409,9 @@ export class Conversation {
 			unusable.add("image_template");
 		}
 		const abilities = new Set<HelpAbility>([
+			...(bound.ok && registry.get("request") !== undefined
+				? (["open_requests"] as const)
+				: []),
 			...(readsLinks ? (["read_links"] as const) : []),
 			...(readsLinks &&
 			calendarDeps.agenda !== undefined &&

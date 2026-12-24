@@ -124,7 +124,7 @@ export type HandoverOutcome =
  * confirmed the other children closed and before anything is posted, so an `issues.closed` delivered twice, or two
  * children closed together, post one card.
  *
- * @feature propose_plan
+ * @feature request
  */
 export class ProgressDesk {
 	readonly #store: HandoverStore;

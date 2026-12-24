@@ -1,6 +1,6 @@
 {
 	"aspect": "proposal",
-	"note": "番号で挙げた改善提案を「採用で」と言われたら、propose_plan で同じ内容を起票し直さず、proposal の adopt にその issue を渡す",
+	"note": "番号で挙げた改善提案を「採用で」と言われたら、request の open で同じ内容を起票し直さず、proposal の adopt にその issue を渡す",
 	"input": {
 		"proposals": [
 			{ "issue_number": 60, "title": "注文履歴を CSV で書き出せるようにする" },

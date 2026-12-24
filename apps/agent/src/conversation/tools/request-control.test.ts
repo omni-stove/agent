@@ -15,7 +15,7 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
-import type { ReferenceLedger, ReferenceReader } from "../../references/types";
+import type { ReferenceLedger } from "../../references/types";
 import type {
 	IssueUnlinker,
 	RepoName,
@@ -25,9 +25,10 @@ import type {
 import { ToolError } from "../errors";
 import { postedRejection } from "../posted-error.test-helper";
 import { REPLAN_HEADING, replan } from "../request-actions/replan";
-import { proposePlanTool } from "./propose-plan";
 import { requestTool } from "./request";
 import { requestWords } from "./request-messages";
+import type { RequestOpenInput } from "./request-open";
+import { OPEN_DEPS } from "./request-open.test-helper";
 
 const repo: RepoName = "omni-stove/agent";
 const threadId = "slack:C1:1.0";
@@ -36,10 +37,16 @@ const parentUrl = `https://github.com/${repo}/issues/42`;
 const requestBody = `通知を Slack にも送りたい\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 const CANCEL = { operation: "cancel" } as const;
 
-/** What `requestTool` needs besides the thread, offering every operation; `read` and `change` are not called here. */
+/**
+ * What `requestTool` needs besides the thread, offering every operation; `read` and `change` are not called here, and
+ * `open` is given no materials.
+ */
 const OFFER_ALL = {
 	runs: { activeOn: async () => [] },
 	ledger: { list: async () => [] } as unknown as ReferenceLedger,
+	...OPEN_DEPS,
+	threadId,
+	threadUrl,
 	links: { find: async () => null, unlink: async () => {} },
 	decisions: {
 		open: () => [],
@@ -380,41 +387,12 @@ describe("request の change の計画のやり直し", () => {
 });
 
 describe("request: cancel", () => {
-	function proposePlan(fixture: ReturnType<typeof setup>) {
-		const reader: ReferenceReader = {
-			async read() {
-				throw new Error("not used in these tests");
-			},
+	/** `request`'s `open` on the fixture's thread. */
+	function openRequest(fixture: ReturnType<typeof setup>) {
+		return {
+			run: (input: RequestOpenInput, context: ToolContext) =>
+				fixture.cancel.run({ operation: "open", ...input }, context),
 		};
-		const ledger: ReferenceLedger = {
-			async add() {
-				throw new Error("not used in these tests");
-			},
-			async list() {
-				throw new Error("not used in these tests");
-			},
-			async remove() {
-				throw new Error("not used in these tests");
-			},
-		};
-		return proposePlanTool({
-			store: fixture.store,
-			github: fixture.github,
-			users: fixture.users,
-			directory: { async link() {} },
-			reader,
-			ledger,
-			files: {
-				async download() {
-					throw new Error("not used in these tests");
-				},
-			},
-			repo,
-			threadId,
-			threadUrl,
-			requests: { recentRequests: async () => [] },
-			runs: { activeOn: async () => [] },
-		});
 	}
 
 	it("計画中の依頼は planning を外して親 Issue を not_planned で閉じ、取り消す", async () => {
@@ -451,7 +429,7 @@ describe("request: cancel", () => {
 		expect(status()).toBe("cancelled");
 	});
 
-	it("取り消した後は同じスレッドで propose_plan が通る", async () => {
+	it("取り消した後は同じスレッドで request の open が通る", async () => {
 		const fixture = setup("planning");
 		const input = {
 			request: "CSV 出力を足して",
@@ -459,10 +437,10 @@ describe("request: cancel", () => {
 			delegate_all: false,
 		};
 		await expect(
-			postedRejection(proposePlan(fixture).run(input, fixture.context())),
+			postedRejection(openRequest(fixture).run(input, fixture.context())),
 		).resolves.toBe(requestWords("ja").unfinishedRequest);
 		await fixture.cancel.run(CANCEL, fixture.context());
-		const output = await proposePlan(fixture).run(input, fixture.context());
+		const output = await openRequest(fixture).run(input, fixture.context());
 		expect(output).toMatchObject({
 			filed: true,
 			issue_url: "https://github.com/x/y/1",
@@ -609,9 +587,9 @@ describe("request: cancel", () => {
 		);
 	});
 
-	it("英語のスレッドの propose_plan は、英語で書くよう求める一文を親 Issue に足す", async () => {
+	it("英語のスレッドの request の open は、英語で書くよう求める一文を親 Issue に足す", async () => {
 		const fixture = setup("cancelled");
-		const output = await proposePlan(fixture).run(
+		const output = await openRequest(fixture).run(
 			{ request: "CSV 出力を足して", title: "CSV export", delegate_all: false },
 			fixture.context(alice, "en"),
 		);
@@ -625,9 +603,9 @@ describe("request: cancel", () => {
 		);
 	});
 
-	it("日本語のスレッドの propose_plan は親 Issue に言語の指示を足さない", async () => {
+	it("日本語のスレッドの request の open は親 Issue に言語の指示を足さない", async () => {
 		const fixture = setup("cancelled");
-		await proposePlan(fixture).run(
+		await openRequest(fixture).run(
 			{ request: "CSV 出力を足して", title: "CSV 出力", delegate_all: false },
 			fixture.context(),
 		);
@@ -637,17 +615,17 @@ describe("request: cancel", () => {
 		);
 	});
 
-	it("英語のスレッドの propose_plan は断る理由を英語で書く", async () => {
+	it("英語のスレッドの request の open は断る理由を英語で書く", async () => {
 		const fixture = setup("planning");
 		const english = fixture.context(alice, "en");
 		await expect(
-			proposePlan(fixture).run(
+			openRequest(fixture).run(
 				{ request: "CSV 出力を足して", title: " ", delegate_all: false },
 				english,
 			),
 		).rejects.toThrow("The issue title is empty");
 		await expect(
-			proposePlan(fixture).run(
+			openRequest(fixture).run(
 				{
 					request: "CSV 出力を足して",
 					title: "CSV export",
@@ -660,7 +638,7 @@ describe("request: cancel", () => {
 		);
 		const cancelled = setup("cancelled");
 		await expect(
-			proposePlan(cancelled).run(
+			openRequest(cancelled).run(
 				{
 					request: "CSV 出力を足して",
 					title: "CSV export",

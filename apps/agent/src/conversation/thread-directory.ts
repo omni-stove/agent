@@ -28,7 +28,7 @@ export interface RequestDirectory {
 	 * a child issue, at or after `since` (Unix epoch milliseconds), most recent first, at most `limit` of them.
 	 * `repo` is matched case-insensitively.
 	 *
-	 * Used by `propose_plan` to find the requests a new one may overlap; whether each is still open is read from
+	 * Used by `request`'s `open` to find the requests a new one may overlap; whether each is still open is read from
 	 * GitHub.
 	 */
 	recentRequests(input: {
