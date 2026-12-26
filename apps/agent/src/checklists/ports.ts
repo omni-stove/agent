@@ -55,10 +55,7 @@ export type ChecklistConditionCheck = (
  */
 export function d1ConditionCheck(
 	db: D1Database,
-	inChannel: (input: {
-		user: ChatUser;
-		channelId: string;
-	}) => Promise<boolean>,
+	inChannel: (input: { user: ChatUser; channelId: string }) => Promise<boolean>,
 ): ChecklistConditionCheck {
 	return async (condition, user) => {
 		switch (condition.kind) {

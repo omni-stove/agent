@@ -4,8 +4,8 @@ import {
 	type ChecklistDeps,
 	checkConditions,
 	finishRun,
-	reminderDay,
 	remindAssignee,
+	reminderDay,
 	startFromTemplate,
 	tellCompleted,
 } from "./desk";

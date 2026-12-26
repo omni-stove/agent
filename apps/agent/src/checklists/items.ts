@@ -152,9 +152,7 @@ function serializableCondition(
  *
  * @throws If it is not one this code knows, so that a step is never taken for one its assignee completes by hand.
  */
-export function parseCondition(
-	json: string | null,
-): ChecklistCondition | null {
+export function parseCondition(json: string | null): ChecklistCondition | null {
 	if (json === null) {
 		return null;
 	}

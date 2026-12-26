@@ -1,9 +1,5 @@
 import type { TimeZone } from "../i18n/time-zone";
-import {
-	firesMoreThanHourly,
-	nextCronTime,
-	parseCron,
-} from "../notices/cron";
+import { firesMoreThanHourly, nextCronTime, parseCron } from "../notices/cron";
 import { ChecklistTemplateError } from "./errors";
 import type {
 	ChecklistEvent,
