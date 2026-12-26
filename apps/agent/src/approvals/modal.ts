@@ -1,5 +1,6 @@
 import { CardText, Modal, type ModalElement, TextInput } from "chat";
 import { inertText } from "../surveys/card";
+import { MAX_SUBJECT_SHOWN, truncated } from "./card";
 import { approvalWords } from "./card-messages";
 import type { Approval, ApprovalDecision } from "./types";
 
@@ -31,7 +32,7 @@ export function decisionModal(input: {
 		closeLabel: words.modal.close,
 		privateMetadata: JSON.stringify({ approvalId: approval.id, decision }),
 		children: [
-			CardText(`${words.fields.subject}: ${inertText(approval.subject)}`),
+			CardText(`${words.fields.subject}: ${truncated(inertText(approval.subject), MAX_SUBJECT_SHOWN)}`),
 			TextInput({
 				id: APPROVAL_REASON_FIELD,
 				label: words.modal.reason,

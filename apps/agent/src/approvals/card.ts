@@ -59,6 +59,8 @@ const MAX_ITEMS_SHOWN = 5;
 // The reason is cut after escaping, which can lengthen it, so that the line above it still fits under the limit.
 const MAX_REASON_SHOWN = 2800;
 const MAX_FINDING_LENGTH = 2900;
+// The subject shares its section with the approver and the deadline.
+export const MAX_SUBJECT_SHOWN = 1000;
 // Slack's IDs of users (U…, W…); anything else is not written as a mention.
 const SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
 
@@ -293,7 +295,7 @@ function summary(
 		CardText(
 			[
 				person,
-				`${fields.subject}: ${inertText(approval.subject)}`,
+				`${fields.subject}: ${truncated(inertText(approval.subject), MAX_SUBJECT_SHOWN)}`,
 				`${fields.deadline}: ${deadline}`,
 			].join("\n"),
 		),
@@ -304,13 +306,16 @@ function summary(
 			? []
 			: [
 					CardText(
-						[
-							fields.conditions,
-							...approval.conditions.map(
-								(condition) =>
-									`• ${inertText(condition.label)}: ${inertText(condition.value)}`,
-							),
-						].join("\n"),
+						truncated(
+							[
+								fields.conditions,
+								...approval.conditions.map(
+									(condition) =>
+										`• ${inertText(condition.label)}: ${inertText(condition.value)}`,
+								),
+							].join("\n"),
+							MAX_FINDING_LENGTH,
+						),
 					),
 				]),
 	];
@@ -402,7 +407,7 @@ function confirmationEnding(approval: Approval, words: Words): string {
 	}
 }
 
-function truncated(text: string, max: number): string {
+export function truncated(text: string, max: number): string {
 	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
