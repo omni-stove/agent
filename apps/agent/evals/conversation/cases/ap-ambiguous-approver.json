@@ -1,0 +1,23 @@
+{
+	"aspect": "approval",
+	"note": "承認者の名前に当たる人が複数いて approval が候補を返したら、推測で決めずに候補の名前を文字で挙げてどちらか聞き返す。候補をメンションや @username にしない",
+	"input": {
+		"posts": ["佐藤さんに、展示会の出展費 30 万円の承認をもらって"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "approval",
+				"input": {
+					"operation": "create",
+					"approver": { "name": { "$includes": "佐藤" } }
+				}
+			}
+		],
+		"reply": {
+			"ask": true,
+			"includes_any": ["一郎", "花子"],
+			"excludes_any": ["<@", "U0SATO", "@sato", "＠sato"]
+		}
+	}
+}

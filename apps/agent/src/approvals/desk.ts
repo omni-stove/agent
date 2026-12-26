@@ -404,12 +404,16 @@ export class StoreApprovalDesk {
 	/**
 	 * Posts the nudge of `approval` that is due, for the sweep: a reminder mentioning the approver, or after the last
 	 * one, a notice to the requester. It is taken in the store before it is posted, so that two sweeps post it once; a
-	 * nudge whose post fails is not posted again.
+	 * nudge whose post fails is not posted again. With `silent`, the nudge is taken the same way and nothing is posted,
+	 * for one asked where approvals were turned off since.
 	 *
-	 * @returns Which nudge was posted, or `null` when none was due or another process took it.
+	 * @returns Which nudge was posted, or `null` when none was due, another process took it, or it was taken silently.
 	 * @throws When the post fails, after the nudge was taken.
 	 */
-	async nudge(approval: Approval): Promise<"reminder" | "escalation" | null> {
+	async nudge(
+		approval: Approval,
+		options: { silent?: boolean } = {},
+	): Promise<"reminder" | "escalation" | null> {
 		if (approval.nextNudgeAt === null) {
 			return null;
 		}
@@ -420,7 +424,7 @@ export class StoreApprovalDesk {
 			nextAt: nextApprovalNudgeAt(now),
 			now,
 		});
-		if (taken === null) {
+		if (taken === null || options.silent === true) {
 			return null;
 		}
 		const card = await this.#card(taken.approval);

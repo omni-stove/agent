@@ -1,5 +1,12 @@
 import type { CardElement, ModalElement } from "chat";
 import type { CardRedraw, ThreadReply } from "../agents/thread-session";
+import {
+	type ApprovalActionDeps,
+	handleApprovalAction,
+	submitApprovalDecision,
+} from "../approvals/actions";
+import { parseApprovalAction } from "../approvals/card";
+import type { ApprovalChat } from "../approvals/poster";
 import { handleBookingAction } from "../bookings/actions";
 import {
 	type BookingActionPayload,
@@ -541,6 +548,7 @@ export class ChatIngress {
 	readonly #reactionClaims: ReactionClaims;
 	readonly #surveys: (() => SurveyIngressDeps) | null;
 	readonly #checklists: (() => ChecklistActionDeps) | null;
+	readonly #approvals: (() => ApprovalActionDeps) | null;
 	readonly #config: ConfigDeps | null;
 
 	constructor(deps: {
@@ -565,6 +573,7 @@ export class ChatIngress {
 		reactionClaims?: ReactionClaims;
 		surveys?: () => SurveyIngressDeps;
 		checklists?: () => ChecklistActionDeps;
+		approvals?: () => ApprovalActionDeps;
 		config?: ConfigDeps;
 	}) {
 		this.#threads = deps.threads;
@@ -586,6 +595,7 @@ export class ChatIngress {
 		this.#reactionClaims = deps.reactionClaims ?? memoryReactionClaims();
 		this.#surveys = deps.surveys ?? null;
 		this.#checklists = deps.checklists ?? null;
+		this.#approvals = deps.approvals ?? null;
 		this.#config = deps.config ?? null;
 	}
 
@@ -1058,6 +1068,15 @@ export class ChatIngress {
 			await handleSurveyAction(event, surveys());
 			return;
 		}
+		// Also before the others: 承認 and 差し戻し open the decision modal within Slack's 3 seconds.
+		const approvals = this.#approvals;
+		if (
+			approvals !== null &&
+			parseApprovalAction(event.actionId, event.value) !== null
+		) {
+			await handleApprovalAction(event, approvals());
+			return;
+		}
 		const checklists = this.#checklists;
 		if (
 			checklists !== null &&
@@ -1286,6 +1305,39 @@ export class ChatIngress {
 	 */
 	checklistChat(): ChecklistChat {
 		return this.surveyChat();
+	}
+
+	/**
+	 * Returns what the approvals' cards are posted and rewritten with in their threads ({@link ApprovalChat}) through
+	 * this ingress: {@link postInThread} and {@link editInThread}.
+	 */
+	approvalChat(): ApprovalChat {
+		return this.surveyChat();
+	}
+
+	/**
+	 * Handles the submit of an approval's decision modal (`onModalSubmit` of `APPROVAL_DECISION_MODAL`): decides it as
+	 * the one who submitted it (`submitApprovalDecision`), which only its approver may, whether or not they have used the
+	 * agent before.
+	 *
+	 * @returns The errors to show at the reason field when nothing was decided, which keep what was entered; nothing
+	 *   closes the modal.
+	 */
+	async submitApprovalDecision(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+	}): Promise<
+		{ action: "errors"; errors: Record<string, string> } | undefined
+	> {
+		const approvals = this.#approvals;
+		if (approvals === null) {
+			console.info(
+				"a decision modal was submitted where approvals are not set up; ignored",
+			);
+			return undefined;
+		}
+		return submitApprovalDecision(event, approvals());
 	}
 
 	/**

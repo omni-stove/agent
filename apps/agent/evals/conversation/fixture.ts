@@ -1,4 +1,7 @@
 import type { Booking, ErrandService } from "@agent/errand-contract";
+import { StoreApprovalDesk } from "../../src/approvals/desk";
+import { ChatApprovalPoster } from "../../src/approvals/poster";
+import { D1ApprovalStore } from "../../src/approvals/store";
 import { BookingStore } from "../../src/bookings/store";
 import { CalendarChangeDesk } from "../../src/calendar-changes/desk";
 import { CalendarChangeStore } from "../../src/calendar-changes/store";
@@ -33,6 +36,7 @@ import {
 	type MessagesClient,
 } from "../../src/conversation/conversation";
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
+import type { ApprovalToolDeps } from "../../src/conversation/tools/approval";
 import { MAX_NOTES_PER_CHANNEL } from "../../src/conversation/tools/channel-note";
 import type { ChecklistToolDeps } from "../../src/conversation/tools/checklist";
 import type { MailConnectLink } from "../../src/conversation/tools/mail";
@@ -43,6 +47,7 @@ import type { SurveyToolDeps } from "../../src/conversation/tools/survey";
 import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
+import { D1DocumentFolderStore } from "../../src/document-search/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
 import {
 	type AgendaCalendar,
@@ -201,7 +206,9 @@ export interface FakeEffect {
 		| "research"
 		| "chat"
 		| "survey"
-		| "checklist";
+		| "checklist"
+		| "approval"
+		| "document_folder";
 	call: string;
 	input: unknown;
 }
@@ -309,7 +316,9 @@ export interface CaseFixture {
  * reads and `search_messages` searches only when the case gives them; the thread has the case's `reminders` set by alice and her `surveys` awaiting
  * 送る, whose names are of the Slack workspace of `slack-workspace.ts` (and whose cards are recorded in `effects`
  * instead of being posted); `checklist` has no template yet, takes alice as an admin and records its cards in `effects`
- * (`caseChecklists`); the request's parent
+ * (`caseChecklists`); `approval` has no request yet, looks approvers up in the same workspace and records its cards and
+ * the start of its gathering in `effects` (`caseApprovals`), and `document_folder` has none registered and records
+ * what Drive would be asked (`caseDocumentFolders`); the request's parent
  * issue the case's `materials`, and the repository the case's `proposals`, `release_demos` and `design_decisions`.
  * freee is set up (`connect` links at {@link CASE_ORIGIN}) and alice's freee is linked.
  *
@@ -694,6 +703,8 @@ export async function caseFixture(
 		relays: fakeRelays(effects),
 		surveys: caseSurveys(surveyStore, effects, now),
 		checklists: caseChecklists(db, effects, now),
+		approvals: caseApprovals(db, effects, now),
+		documentFolders: caseDocumentFolders(db, effects, now),
 		calendarAgenda: fakeAgenda(effects),
 		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
 		tasks: fakeTasks(effects),
@@ -1183,6 +1194,94 @@ function caseChecklists(
 			),
 		admins: async (user) =>
 			user.platform === "slack" && user.userId === "U0ALICE",
+	};
+}
+
+/**
+ * What `approval` reaches: no request yet, approvers looked up in the cases' Slack workspace (`slack-workspace.ts`)
+ * through `SlackPeople` over a fake Web API, every channel public, and the start of gathering and the cards recorded in
+ * `effects` instead of being run and posted.
+ */
+function caseApprovals(
+	db: D1Database,
+	effects: FakeEffect[],
+	now: () => number,
+): ApprovalToolDeps {
+	const people = new SlackPeople({
+		botToken: "xoxb-eval",
+		slackTeam: async () => CASE_SLACK_TEAM,
+		allowGuests: async () => false,
+		fetch: caseSlackApi(),
+		now,
+		cache: new Map(),
+	});
+	const names: SlackNameReader = {
+		names: async (userIds) =>
+			new Map(
+				CASE_SLACK_PEOPLE.filter((person) =>
+					userIds.includes(person.userId),
+				).map((person) => [person.userId, person.name]),
+			),
+	};
+	let posted = 0;
+	const store = new D1ApprovalStore(db, now);
+	return {
+		desk: new StoreApprovalDesk({
+			store,
+			poster: new ChatApprovalPoster({
+				postInThread: async (threadId) => {
+					posted += 1;
+					effects.push({
+						target: "approval",
+						call: "postInThread",
+						input: { thread_id: threadId },
+					});
+					return `1700000600.${String(posted).padStart(6, "0")}`;
+				},
+				edit: async (threadId, messageId) => {
+					effects.push({
+						target: "approval",
+						call: "edit",
+						input: { thread_id: threadId, message_id: messageId },
+					});
+				},
+			}),
+			names,
+			now,
+		}),
+		approvals: store,
+		people,
+		names,
+		check: async () => ({ ok: true }),
+		startGathering: (approvalId) => {
+			effects.push({
+				target: "approval",
+				call: "startGathering",
+				input: { approval_id: approvalId },
+			});
+		},
+		now,
+	};
+}
+
+/** What `document_folder` reaches: no folder registered, and Drive asked nothing, as no one has linked Google here. */
+function caseDocumentFolders(
+	db: D1Database,
+	effects: FakeEffect[],
+	now: () => number,
+): ConversationDeps["documentFolders"] {
+	return {
+		folders: new D1DocumentFolderStore(db, "slack", now),
+		tokens: {
+			accessToken: async (user) => {
+				effects.push({
+					target: "document_folder",
+					call: "accessToken",
+					input: { user_id: user.userId },
+				});
+				return null;
+			},
+		},
 	};
 }
 

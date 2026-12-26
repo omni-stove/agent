@@ -1,6 +1,8 @@
 import type { ErrandService } from "@agent/errand-contract";
 import { publicChannelCheckFrom } from "../api-tokens/checks";
 import { type ApiTokenStore, apiTokensFor } from "../api-tokens/store";
+import type { ApprovalChat } from "../approvals/poster";
+import { approvalServiceFor } from "../approvals/service";
 import type { BookingActionPayload } from "../bookings/card";
 import {
 	type BookingCalendar,
@@ -77,6 +79,7 @@ import {
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
 import type { ToolGroup } from "../conversation/tool-groups";
+import type { ApprovalToolDeps } from "../conversation/tools/approval";
 import type { ChecklistToolDeps } from "../conversation/tools/checklist";
 import type {
 	FreeeExpenseDeps,
@@ -96,6 +99,7 @@ import {
 	type DecisionOutcome,
 } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
+import { documentFoldersFor } from "../document-search/store";
 import type {
 	GoogleDocAppender,
 	GoogleFileWriter,
@@ -113,6 +117,7 @@ import {
 	googleCalendarAgendaFor,
 } from "../google/calendar-agenda";
 import { googleCalendarEventsFor } from "../google/calendar-events";
+import { googleAccessTokensFor } from "../google/credentials";
 import { googleGmailFor } from "../google/gmail";
 import { gmailLinksFor } from "../google/gmail-drafts";
 import { googleConfig } from "../google/keys";
@@ -545,6 +550,17 @@ export interface ThreadSessionDeps {
 	 * failure is logged and left for the sweep.
 	 */
 	checklistGitHubLinked?: (user: ChatUser) => Promise<void>;
+	/**
+	 * Posts and rewrites the approvals' cards in Slack, through the ingress Agent. With it, `approval` works over D1's
+	 * approvals, Slack, the registered folders and the model with the Worker's secrets (`approvalServiceFor`), its
+	 * materials gathered in {@link ThreadSessionDeps.defer} after the reply, and `document_folder` over D1's folders;
+	 * without it or {@link ThreadSessionDeps.approvals}, neither is offered.
+	 */
+	approvalChat?: ApprovalChat;
+	/** What `approval` reaches, in place of what {@link ThreadSessionDeps.approvalChat} builds. */
+	approvals?: ApprovalToolDeps;
+	/** What `document_folder` reaches besides the users and the admins, in place of D1's folders and Google tokens. */
+	documentFolders?: ConversationDeps["documentFolders"];
 	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
 	freeeSessions?: FreeeSessions;
 	/** Calls freee's API; defaults to the real one. */
@@ -1076,6 +1092,7 @@ export class ThreadSession {
 					}),
 			...this.#surveysOf(),
 			...this.#checklistsOf(),
+			...this.#approvalsOf(),
 			apiTokens: {
 				tokens: this.#deps.apiTokens ?? apiTokensFor(this.#deps.env),
 				isPublic: publicChannelCheckFrom(
@@ -1225,6 +1242,64 @@ export class ThreadSession {
 				admins: service.admins,
 			},
 			...registered,
+		};
+	}
+
+	/**
+	 * Returns what `approval` and `document_folder` reach: {@link ThreadSessionDeps.approvals} and
+	 * {@link ThreadSessionDeps.documentFolders}, or else the deployment's approvals posting through
+	 * {@link ThreadSessionDeps.approvalChat} and Slack's folders; nothing without either. A gathering of materials that
+	 * fails or is cut off here is taken up again by the sweep.
+	 */
+	#approvalsOf(): {
+		approvals?: ApprovalToolDeps;
+		documentFolders?: ConversationDeps["documentFolders"];
+	} {
+		const { env, now } = this.#deps;
+		const folders = this.#deps.documentFolders ?? {
+			folders: documentFoldersFor(env, "slack", now),
+			tokens: googleAccessTokensFor(env, {
+				...(now === undefined ? {} : { now }),
+				locale: this.#locale,
+			}),
+		};
+		if (this.#deps.approvals !== undefined) {
+			return { approvals: this.#deps.approvals, documentFolders: folders };
+		}
+		const chat = this.#deps.approvalChat;
+		if (chat === undefined) {
+			return this.#deps.documentFolders === undefined
+				? {}
+				: { documentFolders: folders };
+		}
+		const service = approvalServiceFor(env, chat, {
+			...(now === undefined ? {} : { now }),
+			messages: this.#messagesClient(),
+			ledger: this.#deps.usageLedger ?? usageLedgerFor(env),
+			documents: folders,
+		});
+		const defer = this.#deps.defer;
+		return {
+			approvals: {
+				desk: service.desk,
+				approvals: service.store,
+				people: service.people,
+				names: service.names,
+				check: this.#deps.relayChannels ?? relayChannelCheckFor(env),
+				startGathering: (approvalId) => {
+					const task = service.desk
+						.gather(approvalId)
+						.catch((error: unknown) => {
+							console.error(
+								`could not gather the materials of the approval ${approvalId}; left for the sweep`,
+								error,
+							);
+						});
+					defer?.(task);
+				},
+				...(now === undefined ? {} : { now }),
+			},
+			documentFolders: folders,
 		};
 	}
 

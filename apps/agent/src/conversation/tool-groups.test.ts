@@ -42,6 +42,13 @@ describe("toolsOf", () => {
 		expect(toolsOf(new Set(["checklists"]))).toEqual(new Set(["checklist"]));
 	});
 
+	it("社内承認の approval と材料のフォルダの document_folder は approvals グループにある", () => {
+		expect(isToolGroup("approvals")).toBe(true);
+		expect(toolsOf(new Set(["approvals"]))).toEqual(
+			new Set(["approval", "document_folder"]),
+		);
+	});
+
 	it("メールボックスの検索・返信の下書き・連携と、メールの見張りは mail グループにある", () => {
 		expect(isToolGroup("mail")).toBe(true);
 		expect(toolsOf(new Set(["mail"]))).toEqual(new Set(["mail", "mail_watch"]));

@@ -78,6 +78,7 @@ export default {
 				},
 				patrolSurveys: async () => (await ingress()).patrolSurveys(),
 				patrolChecklists: async () => (await ingress()).patrolChecklists(),
+				patrolApprovals: async () => (await ingress()).patrolApprovals(),
 				...proposalJobsFor(env),
 				...investigationJobsFor(
 					env,

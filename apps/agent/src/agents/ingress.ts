@@ -1,6 +1,14 @@
 import { Agent } from "agents";
 import { createChatSdkState } from "agents/chat-sdk";
 import { type CardElement, Chat } from "chat";
+import { APPROVAL_DECISION_MODAL } from "../approvals/modal";
+import type { ApprovalPatrolReport } from "../approvals/patrol";
+import {
+	type ApprovalService,
+	approvalServiceFor,
+	approvalsTurnedOff,
+	sweepApprovals,
+} from "../approvals/service";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { CalendarChangeActionPayload } from "../calendar-changes/card";
@@ -213,6 +221,9 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onModalSubmit(SURVEY_ANSWER_MODAL, (event) =>
 		ingress.submitSurveyAnswer(event),
 	);
+	chat.onModalSubmit(APPROVAL_DECISION_MODAL, (event) =>
+		ingress.submitApprovalDecision(event),
+	);
 	return { chat, adapters };
 }
 
@@ -236,9 +247,10 @@ type Bot = ReturnType<typeof createBot>;
  * to the channel, `postInThread`, `postSurveyCard` and `editInThread` for the cards of its questions and checklists,
  * and `checkChecklistLink` once a GitHub login is registered; `postCardToChannel` from the
  * proposals webhook and the release demos webhook, `deleteFromChannel` from the proposals webhook, `receiveSlackJoin`
- * from the Slack webhook, `checkChecklistLink` from the Google linking route, and `patrolSurveys` and
- * `patrolChecklists` from the Cron Trigger. The buttons of the questions' and the checklists' cards and the questions'
- * answer modal are handled here, outside of any thread's Agent.
+ * from the Slack webhook, `checkChecklistLink` from the Google linking route, and `patrolSurveys`,
+ * `patrolChecklists` and `patrolApprovals` from the Cron Trigger. The buttons of the questions', the checklists' and
+ * the approvals' cards, the questions' answer modal and the approvals' decision modal are handled here, outside of any
+ * thread's Agent; a `ThreadAgent` posts and rewrites its approvals' cards through `postInThread` and `editInThread`.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -611,6 +623,28 @@ export class IngressAgent extends Agent<Env> {
 		return report;
 	}
 
+	/**
+	 * Moves on the approvals whose time came (`sweepApprovals`): goes on gathering the materials a process stopped
+	 * gathering and posts their confirmation cards, ends those whose approver's card a process stopped posting, and posts
+	 * the reminders to the approvers and the notices to the requesters that are due, where approvals are not turned off.
+	 * The Worker's Cron Trigger calls it every 5 minutes.
+	 *
+	 * @returns What the sweep did.
+	 */
+	async patrolApprovals(): Promise<ApprovalPatrolReport> {
+		const report = await sweepApprovals(
+			this.#approvalService(),
+			settingsStoreFor(this.env),
+		);
+		console.log(`approvals: ${JSON.stringify(report)}`);
+		return report;
+	}
+
+	/** The approvals of the deployment, posting through this Agent's chat. */
+	#approvalService(): ApprovalService {
+		return approvalServiceFor(this.env, this.#chatIngress().approvalChat());
+	}
+
 	/** The checklists of the deployment, posting through this Agent's chat. */
 	#checklistService(): ChecklistService {
 		return checklistServiceFor(
@@ -821,6 +855,15 @@ export class IngressAgent extends Agent<Env> {
 					drafts: service.drafts,
 					admins: service.admins,
 					names: service.names,
+				};
+			},
+			approvals: () => {
+				const service = this.#approvalService();
+				const settings = settingsStoreFor(this.env);
+				return {
+					desk: service.desk,
+					store: service.store,
+					turnedOff: (approval) => approvalsTurnedOff(settings, approval),
 				};
 			},
 			reactedPosts: slackReactedPosts(this.env),

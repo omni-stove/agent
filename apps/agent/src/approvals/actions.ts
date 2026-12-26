@@ -13,7 +13,7 @@ import {
 	readDecisionModal,
 } from "./modal";
 import type { ApprovalStore } from "./store";
-import type { ApprovalOperationOutcome } from "./types";
+import type { Approval, ApprovalOperationOutcome } from "./types";
 
 /**
  * The part of the Chat SDK's `ActionEvent` that {@link handleApprovalAction} uses, and `openModal`, which opens a modal
@@ -27,13 +27,18 @@ export interface ApprovalActionEvent extends QuestionActionEvent {
 export interface ApprovalActionDeps {
 	desk: Pick<StoreApprovalDesk, "send" | "withdraw" | "decide">;
 	store: Pick<ApprovalStore, "find">;
+	/**
+	 * Whether approvals are turned off in the channel the approval was asked in (`approvalsTurnedOff`); without it
+	 * they are taken as on.
+	 */
+	turnedOff?: (approval: Approval) => Promise<boolean>;
 }
 
 /**
  * Handles a press of a button on an approval's cards; no model is involved.
  *
  * - 送る and やめる on the confirmation card send or withdraw it (`StoreApprovalDesk.send`, `withdraw`), which rewrite
- *   the card. Only the requester may.
+ *   the card. Only the requester may. 送る sends nothing while approvals are turned off where it was asked.
  * - 承認 and 差し戻し on the approver's card open the decision modal (`decisionModal`) at once, so that it opens before
  *   Slack's trigger ID expires: only D1 is read first. Anyone but the approver, and a press on an approval no longer
  *   waiting for a decision, are told so instead.
@@ -79,6 +84,10 @@ export async function handleApprovalAction(
 	switch (payload.kind) {
 		case "send":
 		case "discard": {
+			if (payload.kind === "send" && (await turnedOff(deps, approval))) {
+				await tell(words.turnedOff);
+				return true;
+			}
 			const outcome =
 				payload.kind === "send"
 					? await deps.desk.send({ id: approval.id, by: user })
@@ -165,6 +174,25 @@ export async function submitApprovalDecision(
 	return text === null
 		? undefined
 		: { action: "errors", errors: { [APPROVAL_REASON_FIELD]: text } };
+}
+
+async function turnedOff(
+	deps: ApprovalActionDeps,
+	approval: Approval,
+): Promise<boolean> {
+	if (deps.turnedOff === undefined) {
+		return false;
+	}
+	try {
+		return await deps.turnedOff(approval);
+	} catch (error) {
+		// Sending is what a channel turns off, so a setting that cannot be read does not let it through.
+		console.error(
+			`could not read whether approvals are turned off for the approval ${approval.id}; not sending`,
+			error,
+		);
+		return true;
+	}
 }
 
 /**

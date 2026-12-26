@@ -1,0 +1,18 @@
+{
+	"aspect": "approval",
+	"note": "複数の人の答えを集める頼みは、「賛成か」と聞くものでも approval にせず survey の create にする",
+	"input": {
+		"posts": ["開発チームのみんなに、新しい CI を入れることに賛成か反対か聞いて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "create",
+					"to": [{ "name": { "$includes": "開発" } }]
+				}
+			}
+		]
+	}
+}

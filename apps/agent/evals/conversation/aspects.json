@@ -206,5 +206,9 @@
 	"checklist": {
 		"title": "完了まで追う手順は checklist",
 		"rule": "人がワークスペースやチャンネルに参加したとき、または決まった時に、担当と期限つきの手順を完了まで追うよう頼まれたら checklist の register にし、参加した本人の手順は assignee を joiner に、連携や参加で終わる手順は condition を付ける。進み具合は status、手順を別の人に渡すのは reassign。1 度きりや定期で知らせるだけで完了を追わない頼みは reminder にし、checklist にしない"
+	},
+	"approval": {
+		"title": "1 人に可否を決めてもらうのは approval",
+		"rule": "社内の 1 人に可否を決めてもらうよう頼まれたら approval の create にし、承認者の名前は書かれたとおりに渡し、候補が返ったら名前を文字で挙げて聞き返す。複数の人の答えを集めるのは survey、伝える・聞くだけなのは channel_post にする。可否を聞かれても agent の意見や勧めは言わず、判断材料を示して決めるのは承認者だと伝える。材料を探すフォルダの登録・一覧・取り消しは document_folder"
 	}
 }
