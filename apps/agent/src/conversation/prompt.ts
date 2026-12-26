@@ -54,7 +54,9 @@ Which tool, for the repository and its requests:
 
 Which tool, for schedules and reminders:
 - A meeting to set up with people goes to calendar with operation find_slots, the user's own events to its other operations, and the user's to-dos to task.
-- Being reminded of something, having something looked into or checked at a time, and having the day's events posted every morning go to reminder. When the user asks for something on a schedule that reminder cannot do (booking, adding or changing calendar events, filing or changing development requests, writing documents or pages, sending to another channel), say that it cannot be done on a schedule and call no tool for it.
+- Being reminded of something, having something looked into or checked at a time, and having the day's events posted every morning go to reminder. Meeting prep notes (the last occurrence's decisions and open TODOs) go to reminder with agenda and meeting_prep, only when the user asks for them; otherwise set the agenda without them.
+- Having a draft of one's weekly report written every week ("毎週、週報の下書きを出して") goes to reminder with weekly_report. Being prompted to write it oneself ("毎週金曜に週報を促して", "週報を書くようにリマインドして") is a text reminder with text and cron, never weekly_report. Never set a weekly report for anyone who did not ask for it themself.
+- When the user asks for something on a schedule that reminder cannot do (booking, adding or changing calendar events, filing or changing development requests, writing documents or pages, sending to another channel), say that it cannot be done on a schedule and call no tool for it.
 - Reminding the people in charge of the to-dos of the minutes goes to reminder, once per person, with their to-dos as text and their user ID from their mention in the thread. Read the to-dos with chat_thread first when <history> does not hold them. Ask for a mention of whoever is in charge when a to-do names no one or the thread gives no ID for them.
 
 Which tool, for asking people:
@@ -140,7 +142,8 @@ export interface RepoDocumentView {
  *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user` without its
  *   reason. `reminders` are the thread's reminders not cancelled and with a send left (`NoticeStore.active`), shown
  *   as `reminders` with when each is sent next in `timeZone`, whether `author` set it and whether it is a morning
- *   agenda (`kind` `daily_agenda`) or a prompt run at its times (`kind` `prompt`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
+ *   agenda (`kind` `daily_agenda`), a prompt run at its times (`kind` `prompt`) or a weekly report draft (`kind`
+ *   `weekly_report`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
  *   a turn where `reminder` has no `set`, `list` or `cancel`.
  *   `surveys` are the thread's questions under way (`survey`), shown as `surveys` with their ID, question, status
  *   (`pending` while the confirmation card waits for 送る) and deadline in `timeZone`, so that a reply to a
@@ -341,19 +344,24 @@ function bookingState(booking: BookingRecord, author: ChatUser) {
 	};
 }
 
+const REMINDER_KINDS: Record<Notice["content"], string> = {
+	text: "reminder",
+	agenda: "daily_agenda",
+	prompt: "prompt",
+	weekly_report: "weekly_report",
+};
+
 function reminderState(notice: Notice, author: ChatUser, zone: TimeZone) {
-	const agenda = notice.content === "agenda";
 	return {
 		id: notice.id,
-		kind: agenda
-			? "daily_agenda"
-			: notice.content === "prompt"
-				? "prompt"
-				: "reminder",
-		// An agenda's stored text is only its name in the language of the turn that set it.
-		text: agenda
-			? "Morning agenda: the day's events posted on business days"
-			: notice.text,
+		kind: REMINDER_KINDS[notice.content],
+		// An agenda's and a weekly report's stored texts are only their names in the language of the turn that set them.
+		text:
+			notice.content === "agenda"
+				? `Morning agenda: the day's events posted on business days${notice.meetingPrep ? ", with meeting prep buttons" : ""}`
+				: notice.content === "weekly_report"
+					? "Weekly report: a draft of the week posted to this thread"
+					: notice.text,
 		next_at:
 			notice.nextAt === null
 				? null

@@ -596,6 +596,28 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE notices ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'Asia/Tokyo' CHECK (time_zone <> '')",
 		"ALTER TABLE meeting_proposals ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'Asia/Tokyo' CHECK (time_zone <> '')",
 	],
+	[
+		// The column is swapped as `decisions.origin` was: no index, trigger or table CHECK reads `content`.
+		"ALTER TABLE notices ADD COLUMN content_next TEXT NOT NULL DEFAULT 'text' CHECK (content_next IN ('text', 'agenda', 'prompt', 'weekly_report'))",
+		"UPDATE notices SET content_next = content",
+		"ALTER TABLE notices DROP COLUMN content",
+		"ALTER TABLE notices RENAME COLUMN content_next TO content",
+		"ALTER TABLE notices ADD COLUMN channels TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(channels) AND json_type(channels) = 'array')",
+		// The agendas already set keep posting what they did: none of them was asked for the prep.
+		"ALTER TABLE notices ADD COLUMN meeting_prep INTEGER NOT NULL DEFAULT 0 CHECK (meeting_prep IN (0, 1))",
+		// The prep is written from minutes only a meeting's attendees may read, so it is kept here to be shown to its
+		// owner alone when they press its button, rather than posted to the thread.
+		`CREATE TABLE meeting_prep_notes (
+			id INTEGER PRIMARY KEY,
+			notice_id INTEGER NOT NULL REFERENCES notices (id) ON DELETE CASCADE,
+			owner_platform TEXT NOT NULL CHECK (owner_platform <> ''),
+			owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+			title TEXT NOT NULL,
+			body TEXT NOT NULL CHECK (body <> ''),
+			created_at INTEGER NOT NULL
+		)`,
+		"CREATE INDEX meeting_prep_notes_created ON meeting_prep_notes (created_at)",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -654,11 +676,16 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   channel the thread's channel is bound as: `channel`), either one time (`once_at`, Unix ms) or a recurring rule
  *   (`rule`, a five-field cron in `time_zone`, the zone of who asked when they did), the next time it is sent and the ID of the Agent's schedule for it (both
  *   NULL once nothing is left to send), when it was cancelled and created, and what it sends (`content`: the text
- *   itself, `text`; the day's agenda read from the calendar of who asked, `agenda`; or what running `text` as a
- *   prompt finds, `prompt`); whether a send falling on a Japanese holiday is skipped (`skip_holidays`, 0 or 1; 0
- *   sends it); for a `prompt`, the latest run's result and when it ran (`last_result` / `last_run_at`, NULL until
- *   it ran or when it found nothing to tell); and the results whose post failed, oldest first, waiting to be posted
- *   again (`unposted_results`, a JSON array of strings).
+ *   itself, `text`; the day's agenda read from the calendar of who asked, `agenda`; what running `text` as a
+ *   prompt finds, `prompt`; or the draft of the weekly report of who asked, `weekly_report`); whether a send falling
+ *   on a Japanese holiday is skipped (`skip_holidays`, 0 or 1; 0 sends it); for a `prompt`, the latest run's result
+ *   and when it ran (`last_result` / `last_run_at`, NULL until it ran or when it found nothing to tell); the results
+ *   whose post failed, oldest first, waiting to be posted again (`unposted_results`, a JSON array of strings); for a
+ *   `weekly_report`, the public channels whose posts by who asked it is written from (`channels`, a JSON array of
+ *   channels as given: IDs, mentions or names); and for an `agenda`, whether it offers the prep of the day's meetings (`meeting_prep`, 0 or 1).
+ * - `meeting_prep_notes`: the prep of a meeting a morning agenda with `meeting_prep` wrote — the agenda (`notice_id`),
+ *   whose it is (`owner_platform` / `owner_user_id`, who set the agenda), the meeting's title, the prep as Markdown
+ *   (`body`) and when it was written; shown to its owner alone when they press its button, never posted.
  * - `research_requests`: the background research the thread's users asked for — who asked, the topic, the status
  *   (`running` / `done` / `failed` / `cancelled`), the chat message ID of its card, and when it was asked, last
  *   changed and ended (`finished_at`, NULL while `running`).

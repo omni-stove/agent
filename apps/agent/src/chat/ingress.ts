@@ -79,6 +79,15 @@ import {
 import { imageTemplateWords } from "../images/template-messages";
 import type { ImageTemplateStore } from "../images/templates";
 import type { ImageUse } from "../images/uses";
+import {
+	handleMeetingPrepAction,
+	type MeetingPrepPress,
+} from "../meeting-prep/actions";
+import {
+	type MeetingPrepActionPayload,
+	meetingPrepCard,
+	parseMeetingPrepAction,
+} from "../meeting-prep/card";
 import { handleMeetingAction } from "../meetings/actions";
 import {
 	type MeetingActionPayload,
@@ -276,6 +285,10 @@ export interface ThreadHandle {
 		payload: CalendarChangeActionPayload,
 		user: ChatUser,
 	): Promise<CalendarChangeOutcome>;
+	pressMeetingPrepButton(
+		payload: MeetingPrepActionPayload,
+		user: ChatUser,
+	): MeetingPrepPress | Promise<MeetingPrepPress>;
 	receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]>;
 	receiveResult(
 		issue: IssueThreadLink,
@@ -1085,6 +1098,11 @@ export class ChatIngress {
 			(await handleCalendarChangeAction(
 				event,
 				(payload, user) => thread.pressCalendarChangeButton(payload, user),
+				locale,
+			)) ||
+			(await handleMeetingPrepAction(
+				event,
+				async (payload, user) => thread.pressMeetingPrepButton(payload, user),
 				locale,
 			)) ||
 			(await this.#handleImage(event, thread, locale));
@@ -2329,6 +2347,9 @@ export class ChatIngress {
 				await thread.rememberMeetingCard(post.proposal.id, sent.id);
 				break;
 			}
+			case "meeting_prep":
+				await poster.postMessage(threadId, meetingPrepCard(post, locale));
+				break;
 			case "calendar_change": {
 				const sent = await poster.postMessage(
 					threadId,
@@ -3051,8 +3072,8 @@ function subscribable(
 }
 
 /**
- * Whether `event` is a button of a question, decision, handover, booking, meeting, calendar change or image card,
- * which its thread answers.
+ * Whether `event` is a button of a question, decision, handover, booking, meeting, meeting prep, calendar change or
+ * image card, which its thread answers.
  */
 function isThreadCardAction(event: QuestionActionEvent): boolean {
 	const { actionId, value } = event;
@@ -3062,6 +3083,7 @@ function isThreadCardAction(event: QuestionActionEvent): boolean {
 		parseHandoverAction(actionId, value) !== null ||
 		parseBookingAction(actionId, value) !== null ||
 		parseMeetingAction(actionId, value) !== null ||
+		parseMeetingPrepAction(actionId, value) !== null ||
 		parseCalendarChangeAction(actionId, value) !== null ||
 		parseImageAction(actionId, value) !== null
 	);

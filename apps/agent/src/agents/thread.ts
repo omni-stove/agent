@@ -16,6 +16,8 @@ import type {
 } from "../images/store";
 import type { ImageUse } from "../images/uses";
 import { workersImapConnect } from "../imap/socket";
+import type { MeetingPrepPress } from "../meeting-prep/actions";
+import type { MeetingPrepActionPayload } from "../meeting-prep/card";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
 import { rescheduleLapsedNotices } from "../notices/notices";
@@ -165,6 +167,14 @@ export class ThreadAgent extends Agent<Env> {
 		user: ChatUser,
 	): Promise<CalendarChangeOutcome> {
 		return this.#threadSession().pressCalendarChangeButton(payload, user);
+	}
+
+	/** See {@link ThreadSession.pressMeetingPrepButton}. */
+	pressMeetingPrepButton(
+		payload: MeetingPrepActionPayload,
+		user: ChatUser,
+	): MeetingPrepPress {
+		return this.#threadSession().pressMeetingPrepButton(payload, user);
 	}
 
 	/** See {@link ThreadSession.rememberImageCard}. */

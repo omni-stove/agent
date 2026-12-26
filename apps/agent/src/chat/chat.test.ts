@@ -192,6 +192,7 @@ const idleThread: ThreadHandle = {
 		kind: "rejected",
 		reason: "not used",
 	}),
+	pressMeetingPrepButton: () => ({ kind: "rejected", reason: "not used" }),
 	receivePlannerResult: async () => [],
 	receiveResult: async () => [],
 	receiveGitHubEvent: async () => [],

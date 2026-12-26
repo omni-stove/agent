@@ -134,6 +134,56 @@ export const noticeWords = dictionary({
 			"朝の予定まとめは繰り返しで送るものなので、日時ではなく cron の規則で渡してください（省けば平日 8:30）",
 		agendaOthers:
 			"朝の予定まとめは、頼んだ人自身のカレンダーの予定を本人に送るものです。ほかの人の分は、その人から頼んでもらってください",
+		agendaPrepSet:
+			"。前回の記録がある会議には［準備メモ］ボタンを付けます。押すと頼んだ本人にだけ見えます",
+		agendaPrepPlatform:
+			"準備メモは議事録から書くので、本人にだけ見える形で出せる Slack でだけ付けられます",
+		agendaPrepChannel:
+			"準備メモのボタンはスレッドに出すので、準備メモ付きの朝の予定まとめはこのスレッドに送るものだけにできます",
+		weeklyReportName: "週報の下書き",
+		weeklyReportSet: (
+			id: number,
+			rule: string,
+			next: string,
+			channels: string | null,
+			replaced: readonly number[],
+			zone: TimeZone,
+		) =>
+			`週報の下書き #${id}: \`${rule}\`（${zoneLabel(zone)}、祝日も出します）ごとに、その前の 1 週間の予定・完了した ToDo・merge された PR${channels === null ? "" : `・${channels} での投稿`}から下書きを書いて、このスレッドに出します。次は ${next} です。直したいところは、下書きに返信してください。止めるときは #${id} の取り消しを頼んでください${replaced.length === 0 ? "" : `。前の設定（${replaced.map((old) => `#${old}`).join("、")}）は置き換えました`}`,
+		weeklyReportDraft: (
+			to: string,
+			from: string,
+			until: string,
+			draft: string,
+		) =>
+			`${to} ${from}〜${until} の週報の下書きです\n\n${draft}\n\n直したいところは、このスレッドに返信してください`,
+		weeklyReportNoMaterial: (to: string, from: string, until: string) =>
+			`${to} ${from}〜${until} の週報の材料が見つからなかったので、下書きは作りませんでした`,
+		weeklyReportFailed: (to: string, next: string | null) =>
+			`${to} 週報の下書きを書けませんでした。${next === null ? "" : `次は ${next} に書きます`}`,
+		weeklyReportStopped: (id: number, to: string) =>
+			`${to} 週報の下書き #${id} を止めました。頼んだ人が agent を使えなくなったためです`,
+		weeklyReportUnavailable:
+			"いまは週報の下書きを設定できません。しばらくしてから、もう一度頼んでください",
+		weeklyReportAt:
+			"週報の下書きは毎週出すものなので、日時ではなく cron の規則で渡してください（省けば金曜 17:00）",
+		weeklyReportOthers:
+			"週報の下書きは、頼んだ人自身の 1 週間から書いて本人に出すものです。ほかの人の分は、その人から頼んでもらってください",
+		weeklyReportChannel:
+			"週報の下書きは頼んだスレッドに出すものなので、チャンネルには送れません",
+		weeklyReportTooOften: (given: string) =>
+			`${given} だと 1 週間に 2 回以上出すことになります。週報の下書きは週に 1 回までにしてください`,
+		weeklyReportWithText:
+			"週報の下書きには、お知らせする内容もプロンプトも渡さないでください",
+		weeklyReportChannelsOff:
+			"投稿を読むチャンネルを選べるのは Slack だけです。チャンネルを指定せずに頼んでください",
+		tooManyChannels: (max: number) =>
+			`投稿を読むチャンネルが多すぎます。${max} つまでにしてください`,
+		channelInvalid: (given: string) =>
+			`${given} をチャンネルとして読めません。チャンネルの ID かメンションか名前で渡してください`,
+		channelsOnlyForWeeklyReport:
+			"投稿を読むチャンネルは、週報の下書きにだけ指定できます",
+		prepOnlyForAgenda: "準備メモは、朝の予定まとめにだけ付けられます",
 	},
 	en: {
 		notice: (to, text) => `${to} Reminder: ${text}`,
@@ -218,5 +268,43 @@ export const noticeWords = dictionary({
 			"A morning agenda recurs, so pass a cron rule rather than a date and time (or omit it for weekdays at 8:30)",
 		agendaOthers:
 			"A morning agenda posts the events of the calendar of whoever asks for it to them. For someone else's, ask them to set it",
+		agendaPrepSet:
+			". Meetings with a record of the last one get a [Meeting prep] button, shown only to you when you press it",
+		agendaPrepPlatform:
+			"The meeting prep is written from minutes, so it is only offered on Slack, where it can be shown to you alone",
+		agendaPrepChannel:
+			"The meeting prep buttons are posted in this thread, so an agenda with them can only be posted in this thread",
+		weeklyReportName: "Weekly report draft",
+		weeklyReportSet: (id, rule, next, channels, replaced, zone) =>
+			`Weekly report draft #${id}: on \`${rule}\` (${zoneLabel(zone)}, holidays included) I'll draft your report from the week before — events, completed to-dos, merged pull requests${channels === null ? "" : ` and your posts in ${channels}`} — and post it in this thread. The next one is ${next}. Reply to the draft with what to change. To stop it, ask me to cancel #${id}${replaced.length === 0 ? "" : `. It replaces ${replaced.map((old) => `#${old}`).join(", ")}`}`,
+		weeklyReportDraft: (to, from, until, draft) =>
+			`${to} Your weekly report draft for ${from} – ${until}\n\n${draft}\n\nReply in this thread with what to change`,
+		weeklyReportNoMaterial: (to, from, until) =>
+			`${to} I found nothing to write your weekly report for ${from} – ${until} from, so there is no draft`,
+		weeklyReportFailed: (to, next) =>
+			`${to} I couldn't draft your weekly report.${next === null ? "" : ` I'll try again at ${next}`}`,
+		weeklyReportStopped: (id, to) =>
+			`${to} Stopped weekly report draft #${id}: whoever set it can no longer use the agent`,
+		weeklyReportUnavailable:
+			"I can't set a weekly report draft right now. Please ask again later",
+		weeklyReportAt:
+			"A weekly report draft recurs, so pass a cron rule rather than a date and time (or omit it for Fridays at 17:00)",
+		weeklyReportOthers:
+			"A weekly report draft is written from the week of whoever asks for it, for them. For someone else's, ask them to set it",
+		weeklyReportChannel:
+			"A weekly report draft is posted in the thread it was asked in, so it can't go to the channel",
+		weeklyReportTooOften: (given) =>
+			`${given} would post more than once a week. Keep a weekly report draft to once a week`,
+		weeklyReportWithText:
+			"Pass neither a text nor a prompt for a weekly report draft",
+		weeklyReportChannelsOff:
+			"Channels to read posts from can only be chosen on Slack. Ask without naming channels",
+		tooManyChannels: (max) =>
+			`Too many channels to read posts from. Keep them within ${max}`,
+		channelInvalid: (given) =>
+			`${given} is not a channel I can read. Pass its ID, mention or name`,
+		channelsOnlyForWeeklyReport:
+			"Channels to read posts from can only be given for a weekly report draft",
+		prepOnlyForAgenda: "The meeting prep can only be added to a morning agenda",
 	},
 });

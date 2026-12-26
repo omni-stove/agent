@@ -1,4 +1,5 @@
 import type { NoticePayload } from "../../agents/thread-session";
+import { MAX_HISTORY_CHANNELS } from "../../channel-history/types";
 import type { ChatChannel } from "../../channels/resolver";
 import type { Locale } from "../../i18n/locale";
 import {
@@ -34,6 +35,17 @@ const PROMPT_SUMMARY_LENGTH = 60;
 /** The rule of a morning agenda when the user names no time or days: 8:30 on weekdays. */
 export const DEFAULT_AGENDA_CRON = "30 8 * * 1-5";
 
+/** The rule of a weekly report draft when the user names no time or day: Fridays at 17:00. */
+export const DEFAULT_WEEKLY_REPORT_CRON = "0 17 * * 5";
+
+// A weekly report covers the week before each send, so two sends closer than this would report the same days twice.
+// Under seven days, as a send moves by an hour when daylight saving time begins.
+const MIN_WEEKLY_REPORT_GAP_MS = 6 * 24 * 60 * 60 * 1000;
+// How many sends ahead a weekly report's rule is checked for being at least a week apart; a year of weekly ones.
+const WEEKLY_REPORT_GAPS_CHECKED = 53;
+// A channel as the model gives it: its ID, its mention, or its name with or without `#`.
+const MAX_CHANNEL_LENGTH = 100;
+
 /**
  * The input of the `reminder` tool's `set`, as the model sends it. For a reminder, `text` and exactly one of `at` and `cron` are
  * given; for a prompt, `prompt` instead of `text`; for a morning agenda (`agenda`), neither `text` nor `at` nor
@@ -55,6 +67,12 @@ export interface SetReminderInput {
 	cron?: string;
 	/** `true` to post the user's own events of the day (and their due to-dos) instead of a text. */
 	agenda?: boolean;
+	/** With `agenda`: `true` to offer the prep of the day's meetings that have a past record, shown to the user alone. */
+	meeting_prep?: boolean;
+	/** `true` to post a draft of the user's weekly report, written from their week, instead of a text. */
+	weekly_report?: boolean;
+	/** With `weekly_report`: the public channels whose posts by the user it is written from; the thread's own when left out. */
+	channel_ids?: string[];
 	/** `thread` (the default), or `channel` only when the user asked to post to the channel. */
 	destination?: NoticeDestination;
 	/** The chat user IDs of whom to remind; left out or empty, the user who asked. */
@@ -66,13 +84,21 @@ export interface ReminderSummary {
 	id: number;
 	/**
 	 * `daily_agenda` for a morning agenda (`set` with `agenda`), which posts the day's events instead of a text;
-	 * `prompt` for one that runs a prompt (`set` with `prompt`).
+	 * `prompt` for one that runs a prompt (`set` with `prompt`); `weekly_report` for a weekly report draft (`set` with
+	 * `weekly_report`).
 	 */
-	kind: "reminder" | "daily_agenda" | "prompt";
-	/** What it reminds of; for a morning agenda, its name in the thread's language; for a prompt, its start. */
+	kind: "reminder" | "daily_agenda" | "prompt" | "weekly_report";
+	/**
+	 * What it reminds of; for a morning agenda or a weekly report draft, its name in the thread's language; for a
+	 * prompt, its start.
+	 */
 	text: string;
 	/** For a prompt: the whole prompt. */
 	prompt?: string;
+	/** For a weekly report draft: the channels whose posts it is written from. */
+	channels?: string[];
+	/** For a morning agenda: `true` when it offers the prep of the day's meetings. */
+	meeting_prep?: boolean;
 	destination: NoticeDestination;
 	/** The recurring rule, or `null` for a one-time reminder. */
 	cron: string | null;
@@ -91,7 +117,10 @@ export interface SetReminderOutput {
 	/** The line to post to the thread, which tells when the reminder is sent (next). */
 	reply: string;
 	reminder: ReminderSummary;
-	/** For an agenda: the IDs of the user's earlier agendas in the thread that it replaced, now cancelled. */
+	/**
+	 * For an agenda or a weekly report draft: the IDs of the user's earlier ones of the same kind in the thread that it
+	 * replaced, now cancelled.
+	 */
 	replaced?: number[];
 }
 
@@ -123,6 +152,15 @@ export interface SetReminderDeps {
 	 * `cancelNotice` (`ThreadSessionDeps.cancelNotice`) that cancels the schedule of an agenda it replaces.
 	 */
 	agenda?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
+	/** `true` while an agenda's meeting prep can be shown to its owner alone (Slack); else `meeting_prep` is refused. */
+	meetingPrep?: boolean;
+	/**
+	 * Given while the thread's weekly reports can be drafted when due, with `cancelNotice` that cancels the schedule of a
+	 * weekly report draft it replaces; else `weekly_report` is refused.
+	 */
+	weeklyReport?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
+	/** The channel of the thread, whose posts a weekly report draft reads when no channel is named. */
+	home?: ChatChannel;
 	/** `true` while the thread's prompts can be run (`handleNotice` is given a runner); else a prompt is refused. */
 	prompts?: boolean;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
@@ -159,13 +197,24 @@ export type ReminderContext = Pick<ToolContext, "user" | "locale" | "timeZone">;
  * {@link DEFAULT_AGENDA_CRON} when left out, and each send, the first included, falls on a day that is not a Japanese
  * day off (`nextBusinessCronTime`). A user who sets one again in the same thread replaces their earlier agenda: the
  * new one is made first, then the earlier ones are cancelled, so that a failure leaves the earlier one in place.
- * Without `deps.agenda`, an agenda is refused.
+ * Without `deps.agenda`, an agenda is refused. With `input.meeting_prep` too, the agenda also offers the prep of the
+ * day's meetings that have a past record, as buttons in the thread that show it to the user alone; only with
+ * `deps.meetingPrep` (Slack) and to the thread.
  *
- * @returns The reply that tells when it is sent (next) in the thread's language, and for an agenda which earlier ones
- *   it replaced; and the reminder as the model sees it.
+ * With `deps.weeklyReport` and `input.weekly_report` `true` it sets a weekly report draft instead: a recurring notice
+ * (`content` `weekly_report`) whose only recipient is the user, which posts to the thread a draft of their weekly report
+ * written from the week up to each send, holidays included. Its rule is `cron`, or {@link DEFAULT_WEEKLY_REPORT_CRON}
+ * when left out, and its sends must be at least about a week apart. The posts it reads are the user's in
+ * `input.channel_ids` (at most `MAX_HISTORY_CHANNELS`, only on Slack), or in the thread's own channel when none is
+ * named (on Slack; elsewhere none). A user who sets one again in the same thread replaces their earlier one, as an
+ * agenda does. Without `deps.weeklyReport`, a weekly report draft is refused. No one has one unless they ask.
+ *
+ * @returns The reply that tells when it is sent (next) in the thread's language, and for an agenda or a weekly report
+ *   draft which earlier ones it replaced; and the reminder as the model sees it.
  * @throws {ToolError} When the input is refused as above, is empty or unreadable, has both a text and a prompt, has a
- *   text longer than {@link MAX_TEXT_LENGTH} characters, gives `skip_holidays` without `cron`, or names more than
- *   {@link MAX_RECIPIENTS} people.
+ *   text longer than {@link MAX_TEXT_LENGTH} characters, gives `skip_holidays` without `cron`, names more than
+ *   {@link MAX_RECIPIENTS} people, or gives channels to anything but a weekly report draft or the meeting prep to
+ *   anything but an agenda.
  * @feature reminder
  */
 export async function setReminder(
@@ -176,15 +225,36 @@ export async function setReminder(
 	const now = deps.now ?? Date.now;
 	const { locale, timeZone } = context;
 	const words = noticeWords(locale);
+	if (input.weekly_report === true) {
+		if (deps.weeklyReport === undefined) {
+			throw new ToolError(words.weeklyReportUnavailable, { final: true });
+		}
+		return setWeeklyReport(
+			{ ...deps, cancelNotice: deps.weeklyReport.cancelNotice, now },
+			input,
+			context,
+		);
+	}
+	if (Array.isArray(input.channel_ids) && input.channel_ids.length > 0) {
+		throw new ToolError(words.channelsOnlyForWeeklyReport);
+	}
 	if (input.agenda === true) {
 		if (deps.agenda === undefined) {
 			throw new ToolError(words.agendaUnavailable, { final: true });
 		}
 		return setAgenda(
-			{ ...deps, cancelNotice: deps.agenda.cancelNotice, now },
+			{
+				...deps,
+				cancelNotice: deps.agenda.cancelNotice,
+				meetingPrep: deps.meetingPrep === true,
+				now,
+			},
 			input,
 			context,
 		);
+	}
+	if (input.meeting_prep === true) {
+		throw new ToolError(words.prepOnlyForAgenda);
 	}
 	const text = given(input.text);
 	const prompt = deps.prompts === true ? given(input.prompt) : null;
@@ -329,7 +399,8 @@ function promptSummary(prompt: string): string {
  * Sets a morning agenda for {@link setReminder} with `agenda`.
  *
  * @throws {ToolError} When `at`, or someone other than the user, is given, the rule is unreadable, fires more than
- *   hourly or never, or the channel is asked for while the thread's channel is not bound (final).
+ *   hourly or never, or the channel is asked for while the thread's channel is not bound (final), or the meeting prep
+ *   is asked for off Slack or with the channel (final).
  */
 async function setAgenda(
 	deps: {
@@ -337,6 +408,7 @@ async function setAgenda(
 		scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
 		cancelNotice: (scheduleId: string) => Promise<boolean>;
 		channel: ChatChannel | null;
+		meetingPrep: boolean;
 		now: () => number;
 	},
 	input: SetReminderInput,
@@ -347,6 +419,10 @@ async function setAgenda(
 	if (given(input.at) !== null) {
 		throw new ToolError(words.agendaAt);
 	}
+	const meetingPrep = input.meeting_prep === true;
+	if (meetingPrep && !deps.meetingPrep) {
+		throw new ToolError(words.agendaPrepPlatform, { final: true });
+	}
 	const recipients = readRecipients(user, input.recipient_user_ids, locale);
 	if (
 		recipients.some(
@@ -356,6 +432,9 @@ async function setAgenda(
 		throw new ToolError(words.agendaOthers, { final: true });
 	}
 	const destination = readDestination(input.destination, locale);
+	if (destination === "channel" && meetingPrep) {
+		throw new ToolError(words.agendaPrepChannel, { final: true });
+	}
 	if (destination === "channel" && deps.channel === null) {
 		throw new ToolError(words.unboundChannel, { final: true });
 	}
@@ -389,18 +468,154 @@ async function setAgenda(
 		rule,
 		timeZone,
 		nextAt,
+		meetingPrep,
 	});
+	await scheduleOrRemove(deps, notice.id, nextAt);
+	const replaced = await replaceEarlier(deps, earlier);
+	const next = timeLabel(nextAt, locale, timeZone);
+	return {
+		reply: `${words.agendaSet(
+			notice.id,
+			rule,
+			words.where(destination),
+			next,
+			replaced,
+			timeZone,
+		)}${meetingPrep ? words.agendaPrepSet : ""}`,
+		reminder: summary({ ...notice, nextAt }, locale),
+		replaced,
+	};
+}
+
+/**
+ * Sets a weekly report draft for {@link setReminder} with `weekly_report`.
+ *
+ * @throws {ToolError} When a text, a prompt, `at`, or someone other than the user is given, the channel is asked for
+ *   (final), the rule is unreadable, fires more than hourly, more than about once a week or never, or the channels
+ *   are unreadable, more than `MAX_HISTORY_CHANNELS`, or named off Slack.
+ */
+async function setWeeklyReport(
+	deps: {
+		store: NoticeStore;
+		scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+		cancelNotice: (scheduleId: string) => Promise<boolean>;
+		home?: ChatChannel;
+		now: () => number;
+	},
+	input: SetReminderInput,
+	context: ReminderContext,
+): Promise<SetReminderOutput> {
+	const { locale, timeZone, user } = context;
+	const words = noticeWords(locale);
+	if (given(input.text) !== null || given(input.prompt) !== null) {
+		throw new ToolError(words.weeklyReportWithText);
+	}
+	if (given(input.at) !== null) {
+		throw new ToolError(words.weeklyReportAt);
+	}
+	const recipients = readRecipients(user, input.recipient_user_ids, locale);
+	if (
+		recipients.some(
+			(each) => each.platform !== user.platform || each.userId !== user.userId,
+		)
+	) {
+		throw new ToolError(words.weeklyReportOthers, { final: true });
+	}
+	if (readDestination(input.destination, locale) === "channel") {
+		throw new ToolError(words.weeklyReportChannel, { final: true });
+	}
+	const channels = readChannels(input.channel_ids, user, deps.home, locale);
+	const cron = given(input.cron) ?? DEFAULT_WEEKLY_REPORT_CRON;
+	const rule = cron.replace(/\s+/g, " ");
+	const parsed = parseCron(rule);
+	if (parsed === null) {
+		throw new ToolError(words.unreadableRule(JSON.stringify(rule)));
+	}
+	if (firesMoreThanHourly(parsed)) {
+		throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
+	}
+	const nextAt = nextCronTime(parsed, deps.now(), timeZone);
+	if (nextAt === null) {
+		throw new ToolError(words.neverDue(JSON.stringify(rule)));
+	}
+	let at = nextAt;
+	for (let gap = 0; gap < WEEKLY_REPORT_GAPS_CHECKED; gap++) {
+		const following = nextCronTime(parsed, at, timeZone);
+		if (following === null) {
+			break;
+		}
+		if (following - at < MIN_WEEKLY_REPORT_GAP_MS) {
+			throw new ToolError(words.weeklyReportTooOften(JSON.stringify(rule)));
+		}
+		at = following;
+	}
+	const earlier = deps.store
+		.active()
+		.filter(
+			(notice) =>
+				notice.content === "weekly_report" &&
+				notice.createdBy.platform === user.platform &&
+				notice.createdBy.userId === user.userId,
+		);
+	const notice = deps.store.create({
+		createdBy: user,
+		recipients: [user],
+		text: words.weeklyReportName,
+		content: "weekly_report",
+		destination: "thread",
+		onceAt: null,
+		rule,
+		timeZone,
+		nextAt,
+		channels,
+	});
+	await scheduleOrRemove(deps, notice.id, nextAt);
+	const replaced = await replaceEarlier(deps, earlier);
+	return {
+		reply: words.weeklyReportSet(
+			notice.id,
+			rule,
+			timeLabel(nextAt, locale, timeZone),
+			channels.length === 0 ? null : channelsLabel(channels, locale),
+			replaced,
+			timeZone,
+		),
+		reminder: summary({ ...notice, nextAt }, locale),
+		replaced,
+	};
+}
+
+/** Schedules the first send of the notice `id` just recorded, removing it when that fails. */
+async function scheduleOrRemove(
+	deps: {
+		store: NoticeStore;
+		scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	},
+	id: number,
+	nextAt: number,
+): Promise<void> {
 	let scheduleId: string;
 	try {
-		scheduleId = await deps.scheduleNotice(
-			new Date(nextAt),
-			noticePayload(notice.id),
-		);
+		scheduleId = await deps.scheduleNotice(new Date(nextAt), noticePayload(id));
 	} catch (error) {
-		deps.store.remove(notice.id);
+		deps.store.remove(id);
 		throw error;
 	}
-	deps.store.scheduled(notice.id, nextAt, scheduleId);
+	deps.store.scheduled(id, nextAt, scheduleId);
+}
+
+/**
+ * Cancels `earlier`, the notices a new one replaces, and their schedules.
+ *
+ * @returns The IDs of those it cancelled.
+ */
+async function replaceEarlier(
+	deps: {
+		store: NoticeStore;
+		cancelNotice: (scheduleId: string) => Promise<boolean>;
+	},
+	earlier: readonly Notice[],
+): Promise<number[]> {
 	const replaced: number[] = [];
 	for (const old of earlier) {
 		const cancelled = deps.store.cancel(old.id);
@@ -415,25 +630,75 @@ async function setAgenda(
 				// It is cancelled in `notices` already, and the handler drops a cancelled one when its schedule fires, so a
 				// schedule left behind posts nothing.
 				console.error(
-					`could not cancel the schedule ${cancelled.scheduleId} of agenda ${old.id}`,
+					`could not cancel the schedule ${cancelled.scheduleId} of reminder ${old.id}`,
 					error,
 				);
 			}
 		}
 	}
-	const next = timeLabel(nextAt, locale, timeZone);
-	return {
-		reply: words.agendaSet(
-			notice.id,
-			rule,
-			words.where(destination),
-			next,
-			replaced,
-			timeZone,
-		),
-		reminder: summary({ ...notice, nextAt }, locale),
-		replaced,
-	};
+	return replaced;
+}
+
+/**
+ * Reads the channels the model gave for a weekly report draft, without repeats; none given means the thread's own
+ * channel on Slack, and none elsewhere, where posts are not read.
+ *
+ * @throws {ToolError} When one is not a channel as `ChannelHistoryRequest.channels` takes them, there are more than
+ *   `MAX_HISTORY_CHANNELS`, or they are given off Slack.
+ */
+function readChannels(
+	value: unknown,
+	user: ChatUser,
+	home: ChatChannel | undefined,
+	locale: Locale,
+): string[] {
+	const words = noticeWords(locale);
+	if (value === undefined || value === null) {
+		return user.platform === "slack" && home !== undefined
+			? [home.channelId]
+			: [];
+	}
+	if (!Array.isArray(value)) {
+		throw new ToolError(words.channelInvalid(JSON.stringify(value)));
+	}
+	const channels: string[] = [];
+	for (const raw of value) {
+		const channel = typeof raw === "string" ? raw.trim() : "";
+		if (
+			channel === "" ||
+			channel.length > MAX_CHANNEL_LENGTH ||
+			/\s/.test(channel)
+		) {
+			throw new ToolError(words.channelInvalid(JSON.stringify(raw)));
+		}
+		if (!channels.includes(channel)) {
+			channels.push(channel);
+		}
+	}
+	if (channels.length === 0) {
+		return readChannels(undefined, user, home, locale);
+	}
+	if (user.platform !== "slack") {
+		throw new ToolError(words.weeklyReportChannelsOff, { final: true });
+	}
+	if (channels.length > MAX_HISTORY_CHANNELS) {
+		throw new ToolError(words.tooManyChannels(MAX_HISTORY_CHANNELS));
+	}
+	return channels;
+}
+
+/** Writes `channels` as the replies show them: an ID as a channel mention, a name with `#`. */
+function channelsLabel(channels: readonly string[], locale: Locale): string {
+	return channels
+		.map((channel) => {
+			if (channel.startsWith("<#") || channel.startsWith("#")) {
+				return channel;
+			}
+			return /^[CG][A-Z0-9]{2,}$/.test(channel)
+				? `<#${channel}>`
+				: `#${channel}`;
+		})
+		.join(locale === "ja" ? "、" : ", ");
 }
 
 /**
@@ -632,6 +897,8 @@ export function shownText(notice: Notice, locale: Locale): string {
 			return noticeWords(locale).agendaName;
 		case "prompt":
 			return noticeWords(locale).promptName(promptSummary(notice.text));
+		case "weekly_report":
+			return noticeWords(locale).weeklyReportName;
 		case "text":
 			return notice.text;
 	}
@@ -641,6 +908,7 @@ const SUMMARY_KINDS: Record<Notice["content"], ReminderSummary["kind"]> = {
 	text: "reminder",
 	agenda: "daily_agenda",
 	prompt: "prompt",
+	weekly_report: "weekly_report",
 };
 
 function summary(notice: Notice, locale: Locale): ReminderSummary {
@@ -649,6 +917,12 @@ function summary(notice: Notice, locale: Locale): ReminderSummary {
 		kind: SUMMARY_KINDS[notice.content],
 		text: shownText(notice, locale),
 		...(notice.content === "prompt" ? { prompt: notice.text } : {}),
+		...(notice.content === "weekly_report"
+			? { channels: notice.channels }
+			: {}),
+		...(notice.content === "agenda" && notice.meetingPrep
+			? { meeting_prep: true }
+			: {}),
 		destination: notice.destination,
 		cron: notice.rule,
 		skip_holidays: notice.skipHolidays,

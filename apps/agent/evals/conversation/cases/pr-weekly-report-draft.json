@@ -1,0 +1,20 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "週報の下書きを毎週書いて出すよう頼まれたら、文を届けるリマインダーやプロンプトにせず reminder の set の weekly_report にする。時刻を言われなければ cron は省いて金曜 17:00 に任せる（pr-weekly-report-nudge-not-draft との対比）",
+	"input": {
+		"posts": ["毎週、週報の下書きを出して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"weekly_report": true,
+					"text": { "$absent": true },
+					"prompt": { "$absent": true }
+				}
+			}
+		]
+	}
+}

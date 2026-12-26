@@ -1,4 +1,5 @@
 import type { NoticePayload } from "../../agents/thread-session";
+import { MAX_HISTORY_CHANNELS } from "../../channel-history/types";
 import type { ChatChannel } from "../../channels/resolver";
 import { noticeWords } from "../../notices/messages";
 import type { NoticeStore } from "../../notices/store";
@@ -9,6 +10,7 @@ import {
 	type CancelReminderOutput,
 	cancelReminder,
 	DEFAULT_AGENDA_CRON,
+	DEFAULT_WEEKLY_REPORT_CRON,
 	type ListRemindersOutput,
 	listReminders,
 	MAX_ACTIVE_PROMPTS,
@@ -53,6 +55,12 @@ export interface ReminderNoticeDeps {
 	admins: AdminCheck;
 	/** `true` while the user's calendar can be read for morning agendas (`ConversationDeps.calendarAgenda`). */
 	agenda: boolean;
+	/** `true` while an agenda's meeting prep can be shown to its owner alone (Slack); only then does `set` take `meeting_prep`. */
+	meetingPrep?: boolean;
+	/** `true` while the thread's weekly reports can be drafted when due; only then does `set` take `weekly_report`. */
+	weeklyReports?: boolean;
+	/** The thread's channel, whose posts a weekly report draft reads when no channel is named. */
+	home?: ChatChannel;
 	/**
 	 * Runs the thread's prompts, as `handleNotice` is given it; only while it is given does `set` take `prompt`. The
 	 * tool itself never calls it.
@@ -65,12 +73,14 @@ export interface ReminderNoticeDeps {
 /**
  * Builds the conversation tool `reminder`, which takes what to do with the thread's reminders as `operation`:
  *
- * - `set` sets a reminder, a prompt run at a time, or a morning agenda (`setReminder`); anyone in the thread may.
+ * - `set` sets a reminder, a prompt run at a time, a morning agenda (with or without the prep of its meetings), or a
+ *   weekly report draft (`setReminder`); anyone in the thread may.
  * - `list` lists the thread's active reminders (`listReminders`); anyone in the thread may.
  * - `cancel` cancels one by its ID (`cancelReminder`); only who set it and the agent's admins may.
  *
- * The input schema follows `deps`: without an agenda, `agenda` is not shown, and without `deps.unattendedRun`,
- * `prompt` is not. Register it in the turn's `ToolRegistry`.
+ * The input schema follows `deps`: without an agenda, `agenda` is not shown, nor `meeting_prep` without
+ * `deps.meetingPrep`; without `deps.unattendedRun`, `prompt` is not; without `deps.weeklyReports`, `weekly_report` and
+ * `channel_ids` are not. Register it in the turn's `ToolRegistry`.
  *
  * @returns A tool whose output is that of its operation.
  * @throws {ToolError} From `run`, for an unknown operation (the model can fix it), or as the operation refuses its
@@ -81,7 +91,9 @@ export function reminderTool(
 	deps: ReminderNoticeDeps,
 ): ConversationTool<ReminderInput, ReminderOutput> {
 	const withAgenda = deps.agenda;
+	const withPrep = withAgenda && deps.meetingPrep === true;
 	const withPrompt = deps.unattendedRun !== undefined;
+	const withWeekly = deps.weeklyReports === true;
 	return {
 		name: "reminder",
 		description: [
@@ -99,6 +111,17 @@ export function reminderTool(
 						"Setting an agenda again replaces the user's earlier one in this thread.",
 					]
 				: []),
+			...(withPrep
+				? [
+						"Give `meeting_prep: true` with the agenda only when the user asks for meeting prep notes (前回の決定事項や残りの TODO) with it: meetings that have minutes of their last occurrence get a button that shows the prep to the user alone.",
+					]
+				: []),
+			...(withWeekly
+				? [
+						`With \`weekly_report: true\`, set instead posts to this thread, mentioning the user, a draft of their weekly report written from the week before each send (their calendar, completed to-dos, merged pull requests and their posts in channels), holidays included, on a recurring \`cron\` (omit for ${DEFAULT_WEEKLY_REPORT_CRON}); give no text, prompt, at or recipients then. Set it only when the user asks for the draft to be written; to be reminded to write it themself, set a text reminder instead.`,
+						`\`channel_ids\` names the channels whose posts it reads, at most ${MAX_HISTORY_CHANNELS}; omit for this channel. Setting one again replaces the user's earlier one in this thread.`,
+					]
+				: []),
 			"list returns the thread's active reminders with their ids, whom each reminds and when each is sent next.",
 			"cancel cancels one by its id from list or from reminders of <thread_state>; only who set it or an admin may.",
 		].join(" "),
@@ -111,9 +134,10 @@ export function reminderTool(
 				},
 				text: {
 					type: "string",
-					description: withAgenda
-						? "For set: what to remind of, in the user's language. Required unless agenda is true."
-						: "For set: what to remind of, in the user's language.",
+					description:
+						withAgenda || withWeekly
+							? `For set: what to remind of, in the user's language. Required unless ${[...(withAgenda ? ["agenda"] : []), ...(withWeekly ? ["weekly_report"] : [])].join(" or ")} is true.`
+							: "For set: what to remind of, in the user's language.",
 				},
 				recipient_user_ids: {
 					type: "array",
@@ -154,6 +178,29 @@ export function reminderTool(
 							},
 						}
 					: {}),
+				...(withPrep
+					? {
+							meeting_prep: {
+								type: "boolean",
+								description:
+									"For set with agenda: true to add meeting prep buttons, only when the user asks for them.",
+							},
+						}
+					: {}),
+				...(withWeekly
+					? {
+							weekly_report: {
+								type: "boolean",
+								description:
+									"For set: true to post a draft of the user's weekly report instead of a text.",
+							},
+							channel_ids: {
+								type: "array",
+								items: { type: "string" },
+								description: `For set with weekly_report: the channels (ID, mention or name) whose posts by the user it reads, at most ${MAX_HISTORY_CHANNELS}. Omit for this channel.`,
+							},
+						}
+					: {}),
 				destination: {
 					type: "string",
 					enum: ["thread", "channel"],
@@ -179,6 +226,11 @@ export function reminderTool(
 							...(withAgenda
 								? { agenda: { cancelNotice: deps.cancelNotice } }
 								: {}),
+							meetingPrep: withPrep,
+							...(withWeekly
+								? { weeklyReport: { cancelNotice: deps.cancelNotice } }
+								: {}),
+							...(deps.home === undefined ? {} : { home: deps.home }),
 							prompts: withPrompt,
 							now: deps.now,
 						},
