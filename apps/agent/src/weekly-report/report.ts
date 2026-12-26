@@ -592,9 +592,7 @@ export class WeeklyReport {
 		);
 		partial ||= posts.length > MAX_POSTS;
 		const materials = posts
-			.sort(
-				(a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt),
-			)
+			.sort((a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt))
 			.slice(0, MAX_POSTS)
 			.map(({ channel, post }): Omit<Material, "id"> => {
 				const name = channel.name === null ? channel.asked : `#${channel.name}`;

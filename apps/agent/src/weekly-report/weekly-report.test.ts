@@ -31,8 +31,8 @@ import {
 	type Material,
 	materialsXml,
 	WEEKLY_REPORT_MODEL,
-	WeeklyReportModelError,
 	type WeeklyReportInput,
+	WeeklyReportModelError,
 } from "./model";
 import {
 	NEXT_DAYS,
@@ -130,20 +130,18 @@ const TASK: CompletedTask = {
 /** A {@link WeeklyReport} over fakes whose model writes one item from every material it is given. */
 function setup(overrides: Partial<WeeklyReportDeps> = {}) {
 	const calendar = {
-		listEvents: vi.fn<WeeklyReportDeps["calendar"]["listEvents"]>(
-			async () => ({
-				events: [
-					event("design-review", "2026-12-15T14:00"),
-					event("declined-sync", "2026-12-16T10:00", {
-						myResponse: "declined",
-					}),
-					event("planning", "2026-12-22T10:00"),
-				],
-				truncated: false,
-				calendars: [],
-				primaryOnly: true,
-			}),
-		),
+		listEvents: vi.fn<WeeklyReportDeps["calendar"]["listEvents"]>(async () => ({
+			events: [
+				event("design-review", "2026-12-15T14:00"),
+				event("declined-sync", "2026-12-16T10:00", {
+					myResponse: "declined",
+				}),
+				event("planning", "2026-12-22T10:00"),
+			],
+			truncated: false,
+			calendars: [],
+			primaryOnly: true,
+		})),
 	};
 	const tasks = {
 		completedTasks: vi.fn<WeeklyReportDeps["tasks"]["completedTasks"]>(
@@ -164,24 +162,25 @@ function setup(overrides: Partial<WeeklyReportDeps> = {}) {
 		})),
 		listMergedPullRequestsClosing: vi.fn<
 			WeeklyReportDeps["github"]["listMergedPullRequestsClosing"]
-		>(async ({ issue }): Promise<MergedPullRequestRef[]> =>
-			issue === 21
-				? [
-						{
-							repo: REPO,
-							number: 12,
-							url: `https://github.com/${REPO}/pull/12`,
-							mergedAt: pull(12, null).mergedAt,
-						},
-						// Merged before the week, so not in this report.
-						{
-							repo: REPO,
-							number: 9,
-							url: `https://github.com/${REPO}/pull/9`,
-							mergedAt: FROM - DAY,
-						},
-					]
-				: [],
+		>(
+			async ({ issue }): Promise<MergedPullRequestRef[]> =>
+				issue === 21
+					? [
+							{
+								repo: REPO,
+								number: 12,
+								url: `https://github.com/${REPO}/pull/12`,
+								mergedAt: pull(12, null).mergedAt,
+							},
+							// Merged before the week, so not in this report.
+							{
+								repo: REPO,
+								number: 9,
+								url: `https://github.com/${REPO}/pull/9`,
+								mergedAt: FROM - DAY,
+							},
+						]
+					: [],
 		),
 	};
 	const users = {
@@ -793,11 +792,11 @@ describe("D1ThreadDirectory の依頼者", () => {
 			repo: REPO,
 			issueNumber: 20,
 		});
-		expect(
-			sqlite.prepare("SELECT * FROM request_requesters").all(),
-		).toEqual([]);
-		expect(
-			sqlite.prepare("SELECT issue_number FROM threads").all(),
-		).toEqual([{ issue_number: 20 }]);
+		expect(sqlite.prepare("SELECT * FROM request_requesters").all()).toEqual(
+			[],
+		);
+		expect(sqlite.prepare("SELECT issue_number FROM threads").all()).toEqual([
+			{ issue_number: 20 },
+		]);
 	});
 });
