@@ -57,7 +57,8 @@ const FILES: Record<string, FakeDriveFile> = {
 		name: "購買規程",
 		mimeType: DOC,
 		parents: [FINANCE],
-		markdown: "第 5 条 100 万円を超える発注は、部長の承認を得なければならない。",
+		markdown:
+			"第 5 条 100 万円を超える発注は、部長の承認を得なければならない。",
 	},
 	docOutside: {
 		name: "人事の発注メモ",

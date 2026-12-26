@@ -146,7 +146,8 @@ export async function sweepApprovals(
 	return patrolApprovals({
 		store: service.store,
 		desk: service.desk,
-		allowed: async (approval) => !(await approvalsTurnedOff(settings, approval)),
+		allowed: async (approval) =>
+			!(await approvalsTurnedOff(settings, approval)),
 		...(now === undefined ? {} : { now }),
 	});
 }

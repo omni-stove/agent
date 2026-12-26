@@ -107,6 +107,7 @@ import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { accessTool } from "./tools/access";
 import { apiTokenTool } from "./tools/api-token";
+import { type ApprovalToolDeps, approvalTool } from "./tools/approval";
 import { askRepoTool } from "./tools/ask-repo";
 import { bookingTool } from "./tools/booking";
 import {
@@ -119,7 +120,6 @@ import { channelHistoryTool } from "./tools/channel-history";
 import { channelNoteTool } from "./tools/channel-note";
 import { channelPostTool } from "./tools/channel-post";
 import { chatThreadTool } from "./tools/chat-thread";
-import { type ApprovalToolDeps, approvalTool } from "./tools/approval";
 import { type ChecklistToolDeps, checklistTool } from "./tools/checklist";
 import { createChannelTool } from "./tools/create-channel";
 import {

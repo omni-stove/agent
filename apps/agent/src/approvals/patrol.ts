@@ -123,9 +123,7 @@ export async function patrolApprovals(
 				});
 				return outcome.kind === "done" ? "dropped" : null;
 			}
-			return (await deps.desk.gather(approval.id)) === null
-				? null
-				: "gathered";
+			return (await deps.desk.gather(approval.id)) === null ? null : "gathered";
 		},
 	);
 	await each(
