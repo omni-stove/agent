@@ -190,7 +190,14 @@ export class StoreApprovalDesk {
 				error,
 			);
 			if (current.gatherAttempts >= MAX_APPROVAL_GATHER_ATTEMPTS) {
-				await this.#store.withdraw({ id, from: "gathering" });
+				const withdrawn = await this.#store.withdraw({
+					id,
+					from: "gathering",
+					revision: current.revision,
+				});
+				if (withdrawn !== null && withdrawn.confirmationMessageId !== null) {
+					await this.#updateConfirmation(await this.#card(withdrawn));
+				}
 			}
 			throw error;
 		}

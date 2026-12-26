@@ -131,6 +131,8 @@ export interface ApprovalStore {
 	withdraw(input: {
 		id: number;
 		from: "gathering" | "pending" | "requested";
+		/** When given, withdraws only if the approval is still at this revision. */
+		revision?: number;
 	}): Promise<Approval | null>;
 	/**
 	 * Decides the `requested` approval `id` as `approverId`, which has to be its approver. A rejection needs a reason.
@@ -503,14 +505,17 @@ export class D1ApprovalStore implements ApprovalStore {
 	async withdraw(input: {
 		id: number;
 		from: "gathering" | "pending" | "requested";
+		revision?: number;
 	}): Promise<Approval | null> {
 		return this.#one(
 			`UPDATE approvals SET status = 'withdrawn', next_nudge_at = NULL, gather_lease_until = NULL, updated_at = ?
-			WHERE id = ? AND status = ?
+			WHERE id = ? AND status = ? AND (? IS NULL OR revision = ?)
 			RETURNING ${COLUMNS}`,
 			this.#now(),
 			input.id,
 			input.from,
+			input.revision ?? null,
+			input.revision ?? null,
 		);
 	}
 
