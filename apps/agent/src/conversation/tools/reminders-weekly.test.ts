@@ -280,9 +280,7 @@ describe("reminder: set の weekly_report", () => {
 
 describe("reminder: set の agenda と meeting_prep", () => {
 	it("Slack のスレッドでだけ meeting_prep を入力に持つ", () => {
-		const [withPrep] = new ToolRegistry()
-			.register(setup().tool)
-			.definitions();
+		const [withPrep] = new ToolRegistry().register(setup().tool).definitions();
 		expect(withPrep?.input_schema).toMatchObject({
 			properties: { meeting_prep: { type: "boolean" } },
 		});

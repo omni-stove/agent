@@ -951,7 +951,9 @@ describe("notices", () => {
 			"INSERT INTO meeting_prep_notes (notice_id, owner_platform, owner_user_id, title, body, created_at) VALUES (1, 'slack', 'U1', '定例', '決定事項', 0)",
 		);
 		expect(
-			run("SELECT notice_id, owner_user_id, title, body FROM meeting_prep_notes"),
+			run(
+				"SELECT notice_id, owner_user_id, title, body FROM meeting_prep_notes",
+			),
 		).toEqual([
 			{ notice_id: 1, owner_user_id: "U1", title: "定例", body: "決定事項" },
 		]);
