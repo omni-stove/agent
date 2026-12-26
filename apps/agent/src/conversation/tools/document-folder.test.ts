@@ -77,7 +77,10 @@ function setup() {
 }
 
 async function refusal(promise: Promise<unknown>): Promise<ToolError> {
-	const error = await promise.then(() => null, (thrown: unknown) => thrown);
+	const error = await promise.then(
+		() => null,
+		(thrown: unknown) => thrown,
+	);
 	if (!(error instanceof ToolError)) {
 		throw new Error(`expected a ToolError: ${String(error)}`);
 	}
@@ -219,7 +222,9 @@ describe("document_folder", () => {
 		const twice = await refusal(
 			t.run({ operation: "add", folder: FINANCE_URL }),
 		);
-		expect(twice.message).toBe("「経理」はもう文書を探すフォルダに登録されています");
+		expect(twice.message).toBe(
+			"「経理」はもう文書を探すフォルダに登録されています",
+		);
 		for (let index = 1; index < MAX_DOCUMENT_FOLDERS; index++) {
 			await t.store.add(
 				{ folderId: `folderFiller${index}`, name: `${index}`, driveId: null },

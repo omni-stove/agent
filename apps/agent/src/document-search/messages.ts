@@ -19,8 +19,7 @@ export const documentFolderWords = dictionary({
 		listed: (count: number) => `文書を探すフォルダは ${count} 件です`,
 		listLine: (name: string, url: string, sharedDrive: boolean) =>
 			`- ${name}${sharedDrive ? "（共有ドライブ）" : ""}: ${url}`,
-		none:
-			"文書を探すフォルダはまだ登録されていません。管理者が「この共有フォルダを文書の検索先に登録して」とリンクを添えて頼むと登録できます",
+		none: "文書を探すフォルダはまだ登録されていません。管理者が「この共有フォルダを文書の検索先に登録して」とリンクを添えて頼むと登録できます",
 		unknownOperation: (given: string, operations: readonly string[]) =>
 			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
 		folderMissing: "Google ドライブのフォルダのリンクを指定してください",
@@ -53,8 +52,7 @@ export const documentFolderWords = dictionary({
 			`Documents are searched in ${count} ${count === 1 ? "folder" : "folders"}`,
 		listLine: (name, url, sharedDrive) =>
 			`- ${name}${sharedDrive ? " (shared drive)" : ""}: ${url}`,
-		none:
-			"No folder to search documents in is registered yet. An admin can register one by asking to register a shared folder for the document search, with its link",
+		none: "No folder to search documents in is registered yet. An admin can register one by asking to register a shared folder for the document search, with its link",
 		unknownOperation: (given, operations) =>
 			`Give operation as one of ${operations.join(", ")}: ${given}`,
 		folderMissing: "Give the link to a Google Drive folder",

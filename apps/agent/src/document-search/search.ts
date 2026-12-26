@@ -2,8 +2,8 @@ import type { Locale } from "../i18n/locale";
 import { GoogleReferenceReader } from "../references/google";
 import {
 	type GoogleAccessTokens,
-	type ReferenceReader,
 	ReferenceReadError,
+	type ReferenceReader,
 	type ReferenceSnapshot,
 } from "../references/types";
 import type { ChatUser } from "../types";
@@ -113,8 +113,7 @@ export async function searchDocuments(
 	if (token === null) {
 		return { kind: "not_linked" };
 	}
-	const fetcher: typeof fetch =
-		deps.fetch ?? ((url, init) => fetch(url, init));
+	const fetcher: typeof fetch = deps.fetch ?? ((url, init) => fetch(url, init));
 	const drive = new DriveFiles({
 		token,
 		fetch: fetcher,
@@ -201,9 +200,7 @@ async function confirmedHits(
 	let lookups = 0;
 	let outOfLookups = false;
 
-	const containing = async (
-		hit: DriveHit,
-	): Promise<DocumentFolder | null> => {
+	const containing = async (hit: DriveHit): Promise<DocumentFolder | null> => {
 		// Neither a shared drive with no registered folder nor My Drive with none can hold a registered folder.
 		if (hit.driveId === null ? !inMyDrive : !drives.has(hit.driveId)) {
 			return null;
