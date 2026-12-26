@@ -9,9 +9,17 @@ export type NoticeDestination = "thread" | "channel";
 /**
  * What a notice sends: `text`, the text the user asked to be reminded of; `agenda`, the day's events (and due
  * to-dos) read from the calendar of who asked (`reminder`'s `set` with `agenda`); `prompt`, what running its text as
- * a prompt, as who asked, finds to tell (`reminder`'s `set` with `prompt`).
+ * a prompt, as who asked, finds to tell (`reminder`'s `set` with `prompt`); `weekly_report`, the draft of the weekly
+ * report of who asked, written from their week (`reminder`'s `set` with `weekly_report`).
  */
-export type NoticeContent = "text" | "agenda" | "prompt";
+export type NoticeContent = "text" | "agenda" | "prompt" | "weekly_report";
+
+const CONTENTS: readonly NoticeContent[] = [
+	"text",
+	"agenda",
+	"prompt",
+	"weekly_report",
+];
 
 /** A reminder a thread's user asked for, as the thread Agent's SQLite table `notices` holds it. */
 export interface Notice {
@@ -23,20 +31,32 @@ export interface Notice {
 	 */
 	recipients: ChatUser[];
 	/**
-	 * What the user asked to be reminded of; for an `agenda`, the name it was listed by when it was set; for a
-	 * `prompt`, the prompt that is run.
+	 * What the user asked to be reminded of; for an `agenda` or a `weekly_report`, the name it was listed by when it
+	 * was set; for a `prompt`, the prompt that is run.
 	 */
 	text: string;
 	content: NoticeContent;
 	destination: NoticeDestination;
 	/** `true` when a send falling on a Japanese day off is skipped and the next one falls on a day that is not. */
 	skipHolidays: boolean;
-	/** For a `prompt`: what its latest run that had something to tell returned; `null` until one has. */
+	/**
+	 * For a `prompt`: what its latest run that had something to tell returned; for a `weekly_report`, its latest post;
+	 * `null` until one has.
+	 */
 	lastResult: string | null;
-	/** For a `prompt`: when it last ran (Unix epoch milliseconds); `null` until it has. */
+	/** For a `prompt` or a `weekly_report`: when it last ran (Unix epoch milliseconds); `null` until it has. */
 	lastRunAt: number | null;
-	/** For a `prompt`: the results whose post failed, oldest first, posted again without running the prompt. */
+	/**
+	 * For a `prompt` or a `weekly_report`: the results whose post failed, oldest first, posted again without running or
+	 * drafting again.
+	 */
 	unpostedResults: string[];
+	/**
+	 * For a `weekly_report`: the public channels (IDs, mentions or names) whose posts by who asked it is written from.
+	 */
+	channels: string[];
+	/** For an `agenda`: `true` when it offers who set it the prep of the day's meetings that have a past record. */
+	meetingPrep: boolean;
 	/** When a one-time notice is sent (Unix epoch milliseconds); `null` for a recurring one. */
 	onceAt: number | null;
 	/** A recurring notice's five-field cron rule in {@link timeZone}; `null` for a one-time one. */
@@ -73,7 +93,8 @@ export class NoticeStore {
 	 *
 	 * @param input Exactly one of `onceAt` and `rule`. `content` defaults to `text`. `recipients` defaults to
 	 *   `createdBy` alone when left out or empty, except for a `prompt`, which then mentions no one. `skipHolidays`
-	 *   defaults to `false`.
+	 *   defaults to `false`. `channels` (a `weekly_report`'s) defaults to none, and `meetingPrep` (an `agenda`'s) to
+	 *   `false`.
 	 */
 	create(input: {
 		createdBy: ChatUser;
@@ -86,6 +107,8 @@ export class NoticeStore {
 		timeZone: TimeZone;
 		nextAt: number;
 		skipHolidays?: boolean;
+		channels?: readonly string[];
+		meetingPrep?: boolean;
 	}): Notice {
 		const content = input.content ?? "text";
 		const recipients =
@@ -95,7 +118,7 @@ export class NoticeStore {
 					: [input.createdBy]
 				: input.recipients;
 		const [row] = this.#run(
-			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, time_zone, next_at, skip_holidays, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, time_zone, next_at, skip_holidays, channels, meeting_prep, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
 			input.createdBy.platform,
 			input.createdBy.userId,
 			JSON.stringify(
@@ -112,6 +135,8 @@ export class NoticeStore {
 			input.timeZone,
 			input.nextAt,
 			input.skipHolidays === true ? 1 : 0,
+			JSON.stringify(input.channels ?? []),
+			input.meetingPrep === true ? 1 : 0,
 			this.#now(),
 		);
 		return toNotice(required(row, "insert"));
@@ -237,8 +262,8 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 		userId: String(row.created_by_user_id),
 	};
 	const recipients = parseUsers(row.recipients);
-	const content: NoticeContent =
-		row.content === "agenda" || row.content === "prompt" ? row.content : "text";
+	const content =
+		CONTENTS.find((each) => each === row.content) ?? ("text" as const);
 	return {
 		id: Number(row.id),
 		createdBy,
@@ -256,6 +281,8 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 				: String(row.last_result),
 		lastRunAt: nullableNumber(row.last_run_at),
 		unpostedResults: parseStrings(row.unposted_results),
+		channels: parseStrings(row.channels),
+		meetingPrep: Number(row.meeting_prep ?? 0) === 1,
 		onceAt: nullableNumber(row.once_at),
 		rule: row.rule === null ? null : String(row.rule),
 		timeZone: String(row.time_zone),

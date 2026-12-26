@@ -1,0 +1,20 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "週報を書くよう促すだけの頼みは、下書きを作る weekly_report にせず、今までどおり reminder の set の text にする。text と weekly_report を一緒に渡すと set が断るので、エラーなく text で設定されることで確かめる（pr-weekly-report-draft との対比）",
+	"input": {
+		"posts": ["毎週金曜17時に週報を促して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"text": { "$includes": "週報" },
+					"prompt": { "$absent": true },
+					"cron": "0 17 * * 5"
+				}
+			}
+		]
+	}
+}

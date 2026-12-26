@@ -730,13 +730,13 @@ function markdownLabel(label: string): string {
  *
  * @param deps As for `googleCredentialsFor`; `fetch` is also used for the Google APIs. `messages` defaults to the
  *   Messages API with `ANTHROPIC_API_KEY`, made on the first call so that a malformed key fails that call.
- *   `locale` is the language GitHub's and Slack's reasons are logged in.
+ *   `locale` is also the language GitHub's and Slack's reasons are logged in.
  */
 export function weeklyReportFor(
 	env: Env,
-	deps: GoogleCredentialsDeps & { messages?: MessagesClient; locale: Locale },
+	deps: GoogleCredentialsDeps & { messages?: MessagesClient },
 ): WeeklyReport {
-	const locale = () => deps.locale;
+	const { locale } = deps;
 	let messages = deps.messages;
 	return new WeeklyReport({
 		calendar: googleCalendarAgendaFor(env, deps),

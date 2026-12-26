@@ -50,6 +50,7 @@ const BEFORE_DROPPED_HELD = 27;
 const BEFORE_CALENDAR_CHANGES = 28;
 const BEFORE_RUN_ATTEMPTS = 29;
 const BEFORE_PROMPT_NOTICES = 31;
+const BEFORE_WEEKLY_REPORTS = 33;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -415,6 +416,41 @@ describe("migrateThreadSchema", () => {
 		insert("prompt");
 		expect(run("SELECT * FROM research_requests")).toEqual([]);
 		expect(run("SELECT * FROM research_questions")).toEqual([]);
+	});
+
+	it("週報の下書きと準備メモを持つ前の版のリマインダーは、中身と予定を保ち、準備メモなし・読むチャンネルなしで残る", () => {
+		migrateThreadSchema(run, BEFORE_WEEKLY_REPORTS);
+		const insert = (content: string) =>
+			run(
+				"INSERT INTO notices (created_by_platform, created_by_user_id, text, content, destination, rule, next_at, schedule_id, created_at) VALUES ('slack', 'U1', '経費を出す', ?, 'thread', '0 9 * * 1-5', 1000, 's1', 0)",
+				content,
+			);
+		for (const content of ["text", "agenda", "prompt"]) {
+			insert(content);
+		}
+		expect(() => insert("weekly_report")).toThrow(/CHECK/);
+		expect(() => run("SELECT * FROM meeting_prep_notes")).toThrow();
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_WEEKLY_REPORTS);
+
+		expect(
+			run(
+				"SELECT id, content, rule, next_at, schedule_id, time_zone, channels, meeting_prep FROM notices ORDER BY id",
+			),
+		).toEqual(
+			["text", "agenda", "prompt"].map((content, index) => ({
+				id: index + 1,
+				content,
+				rule: "0 9 * * 1-5",
+				next_at: 1000,
+				schedule_id: "s1",
+				time_zone: "Asia/Tokyo",
+				channels: "[]",
+				meeting_prep: 0,
+			})),
+		);
+		insert("weekly_report");
+		expect(run("SELECT * FROM meeting_prep_notes")).toEqual([]);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {
@@ -880,12 +916,50 @@ describe("notices", () => {
 		);
 	});
 
-	it("送る中身は文面か予定表かプロンプトに限る", () => {
+	it("送る中身は文面か予定表かプロンプトか週報の下書きに限る", () => {
 		insert();
 		expect(run("SELECT content FROM notices")).toEqual([{ content: "text" }]);
 		run("UPDATE notices SET content = 'agenda'");
 		run("UPDATE notices SET content = 'prompt'");
+		run("UPDATE notices SET content = 'weekly_report'");
 		expect(() => run("UPDATE notices SET content = 'tasks'")).toThrow(/CHECK/);
+	});
+
+	it("読むチャンネルは無く、準備メモは付けないで始まる", () => {
+		insert();
+		expect(run("SELECT channels, meeting_prep FROM notices")).toEqual([
+			{ channels: "[]", meeting_prep: 0 },
+		]);
+		run(
+			"UPDATE notices SET channels = ?, meeting_prep = 1",
+			JSON.stringify(["C0DEV"]),
+		);
+	});
+
+	it.each<[string, string]>([
+		["配列でない読むチャンネル", "UPDATE notices SET channels = '{}'"],
+		["JSON でない読むチャンネル", "UPDATE notices SET channels = 'x'"],
+		["0/1 でない準備メモ", "UPDATE notices SET meeting_prep = 2"],
+	])("%s は拒む", (_, update) => {
+		insert();
+		expect(() => run(update)).toThrow(/CHECK/);
+	});
+
+	it("準備メモは持ち主と中身を持ち、空の中身は拒む", () => {
+		insert();
+		run(
+			"INSERT INTO meeting_prep_notes (notice_id, owner_platform, owner_user_id, title, body, created_at) VALUES (1, 'slack', 'U1', '定例', '決定事項', 0)",
+		);
+		expect(
+			run("SELECT notice_id, owner_user_id, title, body FROM meeting_prep_notes"),
+		).toEqual([
+			{ notice_id: 1, owner_user_id: "U1", title: "定例", body: "決定事項" },
+		]);
+		expect(() =>
+			run(
+				"INSERT INTO meeting_prep_notes (notice_id, owner_platform, owner_user_id, title, body, created_at) VALUES (1, 'slack', 'U1', '定例', '', 0)",
+			),
+		).toThrow(/CHECK/);
 	});
 
 	it("祝日は送るものとして始まり、前回の結果も送り直しも持たない", () => {

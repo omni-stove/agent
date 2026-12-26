@@ -1,0 +1,23 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "朝の予定まとめに会議の準備メモを付けるよう頼まれたら、reminder の set の agenda に meeting_prep を付ける。準備メモを頼まれていない pr-morning-agenda-not-prompt では付けない",
+	"input": {
+		"posts": [
+			"平日の朝8時に、その日の予定をまとめて知らせて。会議には前回の決定事項と残りの TODO の準備メモも付けて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"agenda": true,
+					"meeting_prep": true,
+					"prompt": { "$absent": true },
+					"text": { "$absent": true }
+				}
+			}
+		]
+	}
+}

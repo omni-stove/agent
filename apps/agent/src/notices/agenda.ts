@@ -45,7 +45,12 @@ export interface AgendaTasks {
  *   outage. A failure of `tasks` only leaves the to-dos out.
  * @feature reminder
  */
-export async function agendaMarkdown(input: {
+export async function agendaMarkdown(input: AgendaInput): Promise<string> {
+	return (await readAgenda(input)).markdown;
+}
+
+/** What {@link agendaMarkdown} and {@link readAgenda} read the agenda with. */
+export interface AgendaInput {
 	user: ChatUser;
 	to: string;
 	now: number;
@@ -53,14 +58,26 @@ export async function agendaMarkdown(input: {
 	locale: Locale;
 	calendar?: AgendaCalendar;
 	tasks?: AgendaTasks;
-}): Promise<string> {
+}
+
+/**
+ * Writes the morning agenda as {@link agendaMarkdown} does, and returns with it the events it lists, for the prep of
+ * the day's meetings offered beside it.
+ *
+ * @returns `markdown` as {@link agendaMarkdown} returns it; `events`, those it lists in its order, none when the
+ *   calendar could not be read or has no link.
+ * @throws As {@link agendaMarkdown}.
+ */
+export async function readAgenda(
+	input: AgendaInput,
+): Promise<{ markdown: string; events: AgendaEvent[] }> {
 	const words = noticeWords(input.locale);
 	const { user, to, timeZone } = input;
 	if (input.calendar === undefined) {
 		console.error(
 			`the morning agenda of ${user.platform}:${user.userId} has no calendar to read`,
 		);
-		return words.agendaFailed(to);
+		return { markdown: words.agendaFailed(to), events: [] };
 	}
 	const from = dayStart(input.now, timeZone);
 	const until = addDays(input.now, 1, timeZone);
@@ -79,10 +96,10 @@ export async function agendaMarkdown(input: {
 			`could not read the calendar of ${user.platform}:${user.userId} for the morning agenda`,
 			error,
 		);
-		return words.agendaFailed(to);
+		return { markdown: words.agendaFailed(to), events: [] };
 	}
 	if (agenda === null) {
-		return words.agendaNotLinked(to);
+		return { markdown: words.agendaNotLinked(to), events: [] };
 	}
 	const events = sortEvents(
 		agenda.events.filter((event) => event.myResponse !== "declined"),
@@ -115,7 +132,7 @@ export async function agendaMarkdown(input: {
 			),
 		);
 	}
-	return lines.join("\n");
+	return { markdown: lines.join("\n"), events };
 }
 
 /** All-day events first, by their first day; then timed ones by start, and by end among those starting together. */

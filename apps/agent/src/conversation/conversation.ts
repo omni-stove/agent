@@ -241,6 +241,10 @@ export interface ConversationNotices {
 	 * while it is given does `reminder`'s `set` take `prompt`; the conversation never calls it.
 	 */
 	unattendedRun?: UnattendedRun;
+	/** `true` while the thread's weekly reports can be drafted when due; only then does `set` take `weekly_report`. */
+	weeklyReports?: boolean;
+	/** `true` while the prep of a morning agenda's meetings can be shown to its owner alone (Slack); only then does `set` take `meeting_prep`. */
+	meetingPrep?: boolean;
 }
 
 /** What `api_token` reaches: the deployment's API tokens and the check that a channel is public. */
@@ -1245,6 +1249,7 @@ export class Conversation {
 				reminderTool({
 					...noticeDeps,
 					channel: bound.ok ? turn.channel : null,
+					home: turn.channel,
 					admins,
 					agenda: deps.calendarAgenda !== undefined,
 					now: deps.now,

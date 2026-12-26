@@ -6,6 +6,7 @@ import type { Locale } from "./i18n/locale";
 import type { TimeZone } from "./i18n/time-zone";
 import type { ImageRequestRecord } from "./images/store";
 import type { ImageUse } from "./images/uses";
+import type { MeetingPrepPost } from "./meeting-prep/card";
 import type { MeetingPost } from "./meetings/card";
 import type { PlannerResult } from "./planner/types";
 import type { PreviewLoginDraft } from "./preview/logins";
@@ -1305,6 +1306,7 @@ export type ThreadPost =
 	| ImageRequestPost
 	| BookingPost
 	| MeetingPost
+	| MeetingPrepPost
 	| CalendarChangePost
 	| PreviewLoginPost;
 
