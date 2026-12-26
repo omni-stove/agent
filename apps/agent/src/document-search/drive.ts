@@ -122,9 +122,15 @@ export class DriveFiles {
 		if (pageToken !== undefined) {
 			params.set("pageToken", pageToken);
 		}
-		const response = await this.#call(`${DRIVE_FILES_API}?${params}`);
+		let response = await this.#call(`${DRIVE_FILES_API}?${params}`);
+		if (response === null && corpus !== "user") {
+			// A shared drive the user is not a member of answers 404 to files.list, even when a folder in it was shared with
+			// them, so it is searched again among everything they can reach and the hits are placed by their parents.
+			params.set("corpora", "allDrives");
+			params.delete("driveId");
+			response = await this.#call(`${DRIVE_FILES_API}?${params}`);
+		}
 		if (response === null) {
-			// A shared drive the user is not a member of answers 404 to files.list.
 			return { files: [], nextPageToken: null };
 		}
 		const body = await this.#json<{
