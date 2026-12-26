@@ -31,6 +31,9 @@ export const TOOL_GROUPS = {
 	// Turning it off in a channel also keeps the sweep from reminding of the questions asked or posted there
 	// (`sweepSurveys`), and the confirmation cards of questions posted there from sending them.
 	surveys: ["survey"],
+	// Turning it off in a channel also keeps joins and schedules from starting the checklists announced there or started
+	// by joining it, and the sweep from reminding of the steps of those announced there (`checklistsTurnedOff`).
+	checklists: ["checklist"],
 	tasks: ["task"],
 	// Turning it off in a channel also stops the watches that post there (`patrolMailWatches`) and their digests.
 	mail: ["mail", "mail_watch"],

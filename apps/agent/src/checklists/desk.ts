@@ -8,6 +8,7 @@ import type { ChecklistConditionCheck, ChecklistPoster } from "./ports";
 import type { ChecklistStore } from "./store";
 import { eventMatches, occurrenceOf, subjectOf } from "./triggers";
 import type {
+	ChecklistCondition,
 	ChecklistEvent,
 	ChecklistPost,
 	ChecklistRun,
@@ -25,6 +26,16 @@ export interface ChecklistDeps {
 	store: ChecklistStore;
 	poster: ChecklistPoster;
 	conditionMet: ChecklistConditionCheck;
+	/**
+	 * Tells whether checklists may start and remind in the channels `channelIds` of `platform`: `false` where the
+	 * admins turned them off (`checklistsTurnedOff`). Without it they may everywhere.
+	 *
+	 * @throws If it cannot tell.
+	 */
+	allows?: (input: {
+		platform: Platform;
+		channelIds: readonly string[];
+	}) => Promise<boolean>;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -39,9 +50,10 @@ export interface ChecklistStartReport {
 
 /**
  * Starts a checklist from each template on `platform` that `event` triggers, as the platform's event handler calls it
- * on someone joining the workspace or a channel. The same event delivered twice starts each checklist once. Each one
- * started has the steps whose conditions are already met completed, is announced, and is finished when nothing
- * remains; what fails after it started is logged and left for {@link patrolChecklists}.
+ * on someone joining the workspace or a channel. The same event delivered twice starts each checklist once. A template
+ * whose channels have checklists turned off ({@link templateAllowed}) starts none. Each one started has the steps whose
+ * conditions are already met completed, is announced, and is finished when nothing remains; what fails after it
+ * started is logged and left for {@link patrolChecklists}.
  *
  * @returns What it started.
  */
@@ -59,6 +71,9 @@ export async function startChecklists(
 			continue;
 		}
 		try {
+			if (!(await templateAllowed(deps, template))) {
+				continue;
+			}
 			const run = await startFromTemplate(deps, template, input.event);
 			if (run !== null) {
 				report.started.push(run);
@@ -66,6 +81,94 @@ export async function startChecklists(
 		} catch (error) {
 			console.error(
 				`could not start the checklist of template ${template.id}`,
+				error,
+			);
+			report.failed++;
+		}
+	}
+	return report;
+}
+
+/**
+ * Tells whether `template` may start a checklist: checklists are not turned off ({@link ChecklistDeps.allows}) in the
+ * channel it is announced in, nor in the channel whose joins start it.
+ *
+ * @throws If that cannot be read, so that nothing is posted where it may be turned off; a schedule is tried again on
+ *   the next sweep.
+ */
+export async function templateAllowed(
+	deps: Pick<ChecklistDeps, "allows">,
+	template: ChecklistTemplate,
+): Promise<boolean> {
+	if (deps.allows === undefined) {
+		return true;
+	}
+	const channelIds = [
+		template.channelId,
+		...(template.trigger.kind === "member_joined_channel"
+			? [template.trigger.channelId]
+			: []),
+	];
+	return deps.allows({
+		platform: template.platform,
+		channelIds: [...new Set(channelIds)],
+	});
+}
+
+/** What {@link checkConditionsOf} did. */
+export interface ChecklistConditionReport {
+	/** The steps it completed. */
+	completed: number;
+	/** The checklists it could not move on, logged. */
+	failed: number;
+}
+
+/** How many checklists {@link checkConditionsOf} takes up for one link or join. */
+const CONDITION_RUNS_LIMIT = 20;
+
+/**
+ * Completes, without waiting for the sweep, the steps of `user` whose condition `kind` they have just met: linking
+ * their GitHub login or Google account, or joining the channel `channelId`. Each checklist with such a step has its
+ * conditions checked ({@link checkConditions}) and is finished when nothing remains. A join is taken as proof that
+ * `user` is in `channelId`, as Slack's member list may not show them yet.
+ *
+ * @returns What it did; a checklist that fails is logged and left for the sweep.
+ */
+export async function checkConditionsOf(
+	deps: ChecklistDeps,
+	input: {
+		user: ChatUser;
+		kind: ChecklistCondition["kind"];
+		channelId?: string;
+	},
+): Promise<ChecklistConditionReport> {
+	const report: ChecklistConditionReport = { completed: 0, failed: 0 };
+	const runs = await deps.store.awaitingConditionsOf({
+		platform: input.user.platform,
+		userId: input.user.userId,
+		kind: input.kind,
+		...(input.channelId === undefined ? {} : { channelId: input.channelId }),
+		limit: CONDITION_RUNS_LIMIT,
+	});
+	const joined = input.kind === "channel" ? input.channelId : undefined;
+	const withJoin: ChecklistDeps =
+		joined === undefined
+			? deps
+			: {
+					...deps,
+					conditionMet: async (condition, user) =>
+						(condition.kind === "channel" &&
+							condition.channelId === joined &&
+							user.platform === input.user.platform &&
+							user.userId === input.user.userId) ||
+						deps.conditionMet(condition, user),
+				};
+	for (const run of runs) {
+		try {
+			report.completed += await checkConditions(withJoin, run);
+		} catch (error) {
+			console.error(
+				`could not check the conditions of the checklist ${run.id} for ${input.user.userId}`,
 				error,
 			);
 			report.failed++;
@@ -437,6 +540,9 @@ export async function reassignItem(
 /**
  * Reminds `assigneeId` of their steps of the checklist `runId` that are due on or before `today` and not done, once a
  * day: the steps are recorded as reminded before the reminder is sent, and the record is undone when sending fails.
+ * Where checklists were turned off in the checklist's channel since ({@link ChecklistDeps.allows}), the day's reminder
+ * is recorded and not sent, so that it does not come up again in every sweep; a failure to read that sends it, as it
+ * was allowed when the checklist started.
  *
  * @returns Whether it sent a reminder.
  */
@@ -450,6 +556,9 @@ export async function remindAssignee(
 	}
 	const items = await deps.store.claimReminders(input);
 	if (items.length === 0) {
+		return false;
+	}
+	if (!(await runAllowed(deps, run))) {
 		return false;
 	}
 	try {
@@ -468,6 +577,27 @@ export async function remindAssignee(
 		throw error;
 	}
 	return true;
+}
+
+async function runAllowed(
+	deps: Pick<ChecklistDeps, "allows">,
+	run: ChecklistRun,
+): Promise<boolean> {
+	if (deps.allows === undefined) {
+		return true;
+	}
+	try {
+		return await deps.allows({
+			platform: run.platform,
+			channelIds: [run.channelId],
+		});
+	} catch (error) {
+		console.error(
+			`could not read whether checklists are turned off for the checklist ${run.id}; reminding`,
+			error,
+		);
+		return true;
+	}
 }
 
 /**

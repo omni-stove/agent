@@ -119,6 +119,45 @@ export async function readSlackJoin(
 }
 
 /**
+ * Reads, out of the raw body of a request to the Slack webhook, an Events API callback of someone joining the
+ * workspace (`team_join`) or a channel (`member_joined_channel`), which the Chat SDK does not hand to the agent.
+ *
+ * @param body The raw bytes as sent, already signature-checked.
+ * @param contentType The request's `Content-Type`; `undefined` if absent.
+ * @returns The callback's `type`, `team_id` and `event`, as {@link readSlackJoin} takes them, or `null` for anything
+ *   else.
+ */
+export function slackJoinCallback(
+	body: Uint8Array,
+	contentType: string | undefined,
+): Record<string, unknown> | null {
+	const type = (contentType ?? "").split(";")[0].trim().toLowerCase();
+	if (type !== "application/json") {
+		return null;
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(new TextDecoder().decode(body));
+	} catch {
+		return null;
+	}
+	const envelope = objectOf(parsed);
+	const event = objectOf(envelope?.event);
+	if (
+		envelope?.type !== "event_callback" ||
+		event === null ||
+		(event.type !== "team_join" && event.type !== "member_joined_channel")
+	) {
+		return null;
+	}
+	return {
+		type: "event_callback",
+		...(envelope.team_id === undefined ? {} : { team_id: envelope.team_id }),
+		event,
+	};
+}
+
+/**
  * Builds the reader of {@link SlackJoinDeps.user} over Slack's `users.info` (scope `users:read`) with the bot's token.
  *
  * @param fetcher Defaults to the global `fetch`; tests pass a fake.

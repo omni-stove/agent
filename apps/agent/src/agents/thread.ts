@@ -3,6 +3,7 @@ import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { CalendarChangeActionPayload } from "../calendar-changes/card";
 import type { CalendarChangeOutcome } from "../calendar-changes/desk";
+import type { ChecklistChat } from "../checklists/slack";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
@@ -32,6 +33,7 @@ import {
 	type ReminderCard,
 	type ReminderTarget,
 } from "../reminders/reminders";
+import type { SurveyChat } from "../surveys/poster";
 import type {
 	ChatUser,
 	Env,
@@ -343,6 +345,15 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	#threadSession(): ThreadSession {
+		const ingress = () => getAgentByName(this.env.INGRESS, INGRESS_NAME);
+		const channelCards: SurveyChat & ChecklistChat = {
+			postInThread: async (threadId, message) =>
+				(await ingress()).postInThread(threadId, message),
+			postInChannel: async (channelId, card) =>
+				(await ingress()).postSurveyCard(channelId, card),
+			edit: async (threadId, messageId, card) =>
+				(await ingress()).editInThread(threadId, messageId, card),
+		};
 		this.#session ??= new ThreadSession({
 			env: this.env,
 			run: this.#sql(),
@@ -362,24 +373,10 @@ export class ThreadAgent extends Agent<Env> {
 					threadId,
 					markdown,
 				),
-			surveyChat: {
-				postInThread: async (threadId, message) =>
-					(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postInThread(
-						threadId,
-						message,
-					),
-				postInChannel: async (channelId, card) =>
-					(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postSurveyCard(
-						channelId,
-						card,
-					),
-				edit: async (threadId, messageId, card) =>
-					(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).editInThread(
-						threadId,
-						messageId,
-						card,
-					),
-			},
+			surveyChat: channelCards,
+			checklistChat: channelCards,
+			checklistGitHubLinked: async (user) =>
+				(await ingress()).checkChecklistLink(user, "github"),
 			defer: (task) => this.ctx.waitUntil(task),
 			imapConnect: workersImapConnect,
 		});

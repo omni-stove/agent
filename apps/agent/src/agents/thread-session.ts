@@ -56,6 +56,8 @@ import type { ThreadHistoryReader } from "../chat-history/types";
 import { SlackActionTokens } from "../chat-search/action-tokens";
 import { chatSearchFor } from "../chat-search/searchers";
 import type { MessageSearcher } from "../chat-search/types";
+import { checklistServiceFor } from "../checklists/service";
+import type { ChecklistChat } from "../checklists/slack";
 import {
 	anthropicMessages,
 	Conversation,
@@ -75,6 +77,7 @@ import {
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
 import type { ToolGroup } from "../conversation/tool-groups";
+import type { ChecklistToolDeps } from "../conversation/tools/checklist";
 import type {
 	FreeeExpenseDeps,
 	FreeeSessions,
@@ -528,6 +531,20 @@ export interface ThreadSessionDeps {
 	surveyChat?: SurveyChat;
 	/** What `survey` reaches, in place of what {@link ThreadSessionDeps.surveyChat} builds. */
 	surveys?: SurveyToolDeps;
+	/**
+	 * Posts and rewrites the checklists' cards in Slack, through the ingress Agent. With it, `checklist` works over D1's
+	 * checklists and Slack with the Worker's secrets (`checklistServiceFor`); without it or
+	 * {@link ThreadSessionDeps.checklists}, `checklist` is not offered.
+	 */
+	checklistChat?: ChecklistChat;
+	/** What `checklist` reaches, in place of what {@link ThreadSessionDeps.checklistChat} builds. */
+	checklists?: ChecklistToolDeps;
+	/**
+	 * Completes the checklists' steps that `user`'s GitHub registration completes, through the ingress Agent
+	 * (`IngressAgent.checkChecklistLink`). Run in {@link ThreadSessionDeps.defer} once `access` registers someone; a
+	 * failure is logged and left for the sweep.
+	 */
+	checklistGitHubLinked?: (user: ChatUser) => Promise<void>;
 	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
 	freeeSessions?: FreeeSessions;
 	/** Calls freee's API; defaults to the real one. */
@@ -1058,6 +1075,7 @@ export class ThreadSession {
 						},
 					}),
 			...this.#surveysOf(),
+			...this.#checklistsOf(),
 			apiTokens: {
 				tokens: this.#deps.apiTokens ?? apiTokensFor(this.#deps.env),
 				isPublic: publicChannelCheckFrom(
@@ -1159,6 +1177,54 @@ export class ThreadSession {
 				check: this.#deps.relayChannels ?? relayChannelCheckFor(env),
 				...(now === undefined ? {} : { now }),
 			},
+		};
+	}
+
+	/**
+	 * Returns what `checklist` reaches: {@link ThreadSessionDeps.checklists}, or else the deployment's checklists posting
+	 * through {@link ThreadSessionDeps.checklistChat}; and what `access` tells of a GitHub registration, with
+	 * {@link ThreadSessionDeps.checklistGitHubLinked}.
+	 */
+	#checklistsOf(): {
+		checklists?: ChecklistToolDeps;
+		githubRegistered?: (user: ChatUser) => void;
+	} {
+		const linked = this.#deps.checklistGitHubLinked;
+		const defer = this.#deps.defer;
+		const registered =
+			linked === undefined
+				? {}
+				: {
+						githubRegistered: (user: ChatUser) => {
+							const task = linked(user).catch((error: unknown) => {
+								console.error(
+									`could not complete the checklists' steps waiting for the GitHub login of ${user.userId}`,
+									error,
+								);
+							});
+							defer?.(task);
+						},
+					};
+		if (this.#deps.checklists !== undefined) {
+			return { checklists: this.#deps.checklists, ...registered };
+		}
+		const chat = this.#deps.checklistChat;
+		if (chat === undefined) {
+			return registered;
+		}
+		const { env, now } = this.#deps;
+		const service = checklistServiceFor(env, chat, settingsStoreFor(env), now);
+		return {
+			checklists: {
+				store: service.store,
+				drafts: service.drafts,
+				poster: service.poster,
+				chat,
+				people: service.people,
+				names: service.names,
+				admins: service.admins,
+			},
+			...registered,
 		};
 	}
 

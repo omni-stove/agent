@@ -16,6 +16,12 @@ import {
 } from "../calendar-changes/card";
 import type { CalendarChangeOutcome } from "../calendar-changes/desk";
 import type { ChatChannel } from "../channels/resolver";
+import {
+	type ChecklistActionDeps,
+	handleChecklistAction,
+} from "../checklists/actions";
+import { parseChecklistAction } from "../checklists/card";
+import type { ChecklistChat } from "../checklists/slack";
 import type { ConversationTurn } from "../conversation/conversation";
 import { ToolError } from "../conversation/errors";
 import {
@@ -534,6 +540,7 @@ export class ChatIngress {
 		| null;
 	readonly #reactionClaims: ReactionClaims;
 	readonly #surveys: (() => SurveyIngressDeps) | null;
+	readonly #checklists: (() => ChecklistActionDeps) | null;
 	readonly #config: ConfigDeps | null;
 
 	constructor(deps: {
@@ -557,6 +564,7 @@ export class ChatIngress {
 		openThread?: (threadId: string) => ChatThread | Promise<ChatThread>;
 		reactionClaims?: ReactionClaims;
 		surveys?: () => SurveyIngressDeps;
+		checklists?: () => ChecklistActionDeps;
 		config?: ConfigDeps;
 	}) {
 		this.#threads = deps.threads;
@@ -577,6 +585,7 @@ export class ChatIngress {
 		this.#openThread = deps.openThread ?? null;
 		this.#reactionClaims = deps.reactionClaims ?? memoryReactionClaims();
 		this.#surveys = deps.surveys ?? null;
+		this.#checklists = deps.checklists ?? null;
 		this.#config = deps.config ?? null;
 	}
 
@@ -1049,6 +1058,14 @@ export class ChatIngress {
 			await handleSurveyAction(event, surveys());
 			return;
 		}
+		const checklists = this.#checklists;
+		if (
+			checklists !== null &&
+			parseChecklistAction(event.actionId, event.value) !== null
+		) {
+			await handleChecklistAction(event, checklists());
+			return;
+		}
 		if (await this.#handleRefix(event)) {
 			return;
 		}
@@ -1261,6 +1278,14 @@ export class ChatIngress {
 			edit: (threadId, messageId, card) =>
 				this.editInThread(threadId, messageId, card),
 		};
+	}
+
+	/**
+	 * Returns what the checklists' cards are posted and rewritten with in Slack ({@link ChecklistChat}) through this
+	 * ingress, the same as {@link surveyChat}.
+	 */
+	checklistChat(): ChecklistChat {
+		return this.surveyChat();
 	}
 
 	/**

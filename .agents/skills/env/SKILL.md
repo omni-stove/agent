@@ -11,7 +11,7 @@ Walk the user through only the services whose keys are unset. `<origin>` is the 
 Slack app
 
 - Event Subscriptions, Interactivity and every slash command use `<origin>/webhooks/slack` as the Request URL.
-- Bot events: `app_mention`, `message.channels`, `message.groups` for private channels, and `reaction_added`, by which 🤖 (`robot_face`) on a post in a public channel asks the agent about it.
+- Bot events: `app_mention`, `message.channels`, `message.groups` for private channels, `reaction_added`, by which 🤖 (`robot_face`) on a post in a public channel asks the agent about it, and `team_join` and `member_joined_channel`, by which someone joining the workspace or a channel starts the checklists registered for it (`checklist`).
 - Bot scopes: `commands`, `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:read`, `reactions:write`, `users:read`, `usergroups:read` (to ask a user group's members with `survey`), `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
 - Create a slash command for each name `commandsOn("slack")` returns in `apps/agent/src/chat/commands.ts`, with its `ja` `description` as the Short Description, the Usage Hint left empty and "Escape channels, users, and links sent to your app" on. Then reinstall the app to the workspace.
 - Guests cannot use the agent until a root admin asks it 「ゲストも使えるようにして」.

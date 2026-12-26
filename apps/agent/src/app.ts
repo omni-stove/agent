@@ -13,6 +13,7 @@ import type { ChannelPost } from "./chat/ingress";
 import { chatPlatform } from "./chat/platforms";
 import { missingSecrets } from "./chat/platforms/types";
 import { botTeamId, slackRequestTeam } from "./chat/slack-team";
+import { slackJoinCallback } from "./checklists/events";
 import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
 import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
@@ -60,6 +61,7 @@ import {
 	turnApi,
 } from "./turn-api/route";
 import type {
+	ChatUser,
 	Env,
 	GitHubOperations,
 	IssueThreadLink,
@@ -126,6 +128,13 @@ export interface Ingress {
 	takeApiTurn(job: ApiTurnJob): Promise<void>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
+	/**
+	 * Takes a Slack `team_join` or `member_joined_channel` callback (`slackJoinCallback`) to start the checklists it
+	 * triggers after the response (`IngressAgent.receiveSlackJoin`).
+	 */
+	receiveSlackJoin(payload: Record<string, unknown>): Promise<void>;
+	/** Completes the checklists' steps that `user`'s link of `kind` completes (`IngressAgent.checkChecklistLink`). */
+	checkChecklistLink(user: ChatUser, kind: "github" | "google"): Promise<void>;
 	status(): Promise<AgentStatus>;
 }
 
@@ -240,7 +249,10 @@ export function mailReplySettledListener(
  *   Framework's activities; Discord: interactions, and the Gateway's events forwarded by `DiscordGateway`), passed
  *   to the ingress Agent once the platform's module verified them (`ChatPlatform.verifyWebhook`); 404 for a
  *   platform the agent does not talk on, 500 for one whose secrets are not all set. Slack's must also be sent from
- *   the workspace `SLACK_BOT_TOKEN` is installed in (403 otherwise).
+ *   the workspace `SLACK_BOT_TOKEN` is installed in (403 otherwise). Slack's `team_join` and `member_joined_channel`
+ *   go to the ingress Agent's {@link Ingress.receiveSlackJoin} instead of the Chat SDK, answered with an empty 200
+ *   (500 when it cannot take them, for Slack to retry).
+ * - `GET /oauth/google/callback` tells {@link Ingress.checkChecklistLink} of each Google account it links.
  * - While Discord is on, `GET /` and each verified Discord interaction also start the Discord Gateway's connection
  *   in the background, with the request's origin as where it forwards to: the Cron Trigger that keeps it up has no
  *   request to learn the Worker's URL from.
@@ -428,7 +440,14 @@ export function createApp(
 			},
 		),
 	);
-	app.route("/", googleOAuth(deps.google));
+	app.route(
+		"/",
+		googleOAuth({
+			linked: async (env, user) =>
+				(await ingressFor(env)).checkChecklistLink(user, "google"),
+			...deps.google,
+		}),
+	);
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", microsoftMailOAuth(deps.microsoft));
 	const imapFormDeps =
@@ -512,6 +531,20 @@ export function createApp(
 					);
 					return c.json({ error: "this workspace is not served" }, 403);
 				}
+			}
+		}
+		// The Chat SDK hands no join to the agent, so the checklists read it here; the ingress Agent only schedules it,
+		// so that Slack is answered within its 3 seconds, and its retry of the same event starts each checklist once.
+		if (platform.name === "slack") {
+			const join = slackJoinCallback(body, c.req.header("Content-Type"));
+			if (join !== null) {
+				try {
+					await (await ingressFor(c.env)).receiveSlackJoin(join);
+				} catch (error) {
+					console.error("the ingress Agent could not take a Slack join", error);
+					return c.json({ error: "the agent could not take the event" }, 500);
+				}
+				return c.body(null, 200);
 			}
 		}
 		// Events the Gateway forwarded mean it is already up; calling back into its Durable Object for each would only

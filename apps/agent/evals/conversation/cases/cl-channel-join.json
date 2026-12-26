@@ -1,0 +1,30 @@
+{
+	"aspect": "checklist",
+	"note": "チャンネルに入った人に手順を進めてもらうよう頼まれたら、checklist の register で trigger を member_joined_channel にしてそのチャンネルを渡し、本人の手順を joiner にして営業日の期限を付ける",
+	"input": {
+		"posts": [
+			"#dev に入った人には、README を読むのを 2 営業日以内に本人に済ませてもらうチェックリストを #dev に出すようにして"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "checklist",
+				"input": {
+					"operation": "register",
+					"trigger": {
+						"kind": "member_joined_channel",
+						"channel": { "$includes": "dev" }
+					},
+					"steps": [
+						{
+							"text": { "$includes": "README" },
+							"assignee": { "kind": "joiner" },
+							"due_business_days": 2
+						}
+					]
+				}
+			}
+		]
+	}
+}

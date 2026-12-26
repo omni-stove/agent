@@ -89,6 +89,7 @@ import {
 } from "./conversation";
 import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
+import type { ChecklistToolDeps } from "./tools/checklist";
 import type { MailConnectLink } from "./tools/mail";
 import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
 import { requestWords } from "./tools/request-messages";
@@ -5248,6 +5249,52 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}
 	});
 
+	it("checklists があれば Slack の会話にだけ checklist を渡し、Teams・Discord と checklists を止めたターンでは渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		const checklists = {} as unknown as ChecklistToolDeps;
+		api.respond(text("…"), text("…"), text("…"), text("…"));
+		await conversation({ checklists }).reply(
+			turn(["新しい人が入ったら手順を進めて"]),
+		);
+		await conversation({ checklists }).reply(
+			turn(["新しい人が入ったら手順を進めて"], {
+				platform: "discord",
+				userId: "1001",
+			}),
+		);
+		await conversation({ checklists }).reply(
+			turn(["新しい人が入ったら手順を進めて"], {
+				platform: "teams",
+				userId: "29:alice",
+			}),
+		);
+		await conversation({
+			checklists,
+			disabledTools: new Set(["checklists"]),
+		}).reply(turn(["新しい人が入ったら手順を進めて"]));
+
+		expect(toolNames(api.requests[0])).toContain("checklist");
+		for (const request of api.requests.slice(1)) {
+			expect(toolNames(request)).not.toContain("checklist");
+			expect(standInNames(request)).not.toContain("checklist");
+		}
+	});
+
+	it("access で GitHub の login を登録すると githubRegistered に登録した人を伝える", async () => {
+		const { api, conversation, turn } = setup();
+		const registered = vi.fn<(user: ChatUser) => void>();
+		api.respond(
+			toolUse("access", { operation: "register", github_login: "alice-new" }),
+			text("登録しました"),
+		);
+		const reply = await conversation({ githubRegistered: registered }).reply(
+			turn(["GitHub は alice-new です"]),
+		);
+
+		expect(reply.toolCalls).toMatchObject([{ name: "access", error: null }]);
+		expect(registered).toHaveBeenCalledWith(alice);
+	});
+
 	it("予定を読めるときだけ reminder に agenda を渡し、set の agenda で朝の予定まとめを記録する", async () => {
 		const { api, conversation, turn, run } = setup();
 		const reminders = notices(run);
@@ -6753,6 +6800,7 @@ describe("Conversation: ツールの説明", () => {
 			surveys: {
 				surveys: { inThread: async () => [] },
 			} as unknown as SurveyToolDeps,
+			checklists: {} as unknown as ChecklistToolDeps,
 			calendarAgenda: { listEvents: async () => null },
 			calendarChanges: {
 				propose: async () => ({ kind: "refused", refusal: "not_linked" }),

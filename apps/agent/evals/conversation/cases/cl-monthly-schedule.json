@@ -1,0 +1,33 @@
+{
+	"aspect": "checklist",
+	"note": "毎月決まった時に担当つきの手順を出して完了まで追うよう頼まれたら、checklist の register で trigger を schedule の cron にし、担当を名前のとおりに person で渡す",
+	"input": {
+		"posts": [
+			"毎月 1 日の 9 時に #sales で月次の締めの手順を出して。請求書の送付は <@U0BOB> が 3 営業日以内、経費の締めは鈴木さんが 5 営業日以内"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "checklist",
+				"input": {
+					"operation": "register",
+					"trigger": { "kind": "schedule", "cron": "0 9 1 * *" },
+					"channel": { "$includes": "sales" },
+					"steps": [
+						{
+							"text": { "$includes": "請求書" },
+							"assignee": { "kind": "person" },
+							"due_business_days": 3
+						},
+						{
+							"text": { "$includes": "経費" },
+							"assignee": { "kind": "person", "name": { "$includes": "鈴木" } },
+							"due_business_days": 5
+						}
+					]
+				}
+			}
+		]
+	}
+}

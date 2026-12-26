@@ -18,6 +18,9 @@ import { D1ChannelBindings } from "../../src/channels/store";
 import { ThreadFileError } from "../../src/chat/files";
 import type { ThreadHistoryReader } from "../../src/chat-history/types";
 import { dayBounds, type MessageSearcher } from "../../src/chat-search/types";
+import { D1ChecklistDraftStore } from "../../src/checklists/drafts";
+import type { ChecklistPoster } from "../../src/checklists/ports";
+import { D1ChecklistStore } from "../../src/checklists/store";
 import {
 	Conversation,
 	type ConversationBookings,
@@ -31,6 +34,7 @@ import {
 } from "../../src/conversation/conversation";
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
 import { MAX_NOTES_PER_CHANNEL } from "../../src/conversation/tools/channel-note";
+import type { ChecklistToolDeps } from "../../src/conversation/tools/checklist";
 import type { MailConnectLink } from "../../src/conversation/tools/mail";
 import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../../src/conversation/tools/search-restaurants";
@@ -196,7 +200,8 @@ export interface FakeEffect {
 		| "page"
 		| "research"
 		| "chat"
-		| "survey";
+		| "survey"
+		| "checklist";
 	call: string;
 	input: unknown;
 }
@@ -303,7 +308,8 @@ export interface CaseFixture {
  * link as the case's `linked_threads`, and the public channels as the case's `channel_posts`, which `channel_history`
  * reads and `search_messages` searches only when the case gives them; the thread has the case's `reminders` set by alice and her `surveys` awaiting
  * 送る, whose names are of the Slack workspace of `slack-workspace.ts` (and whose cards are recorded in `effects`
- * instead of being posted); the request's parent
+ * instead of being posted); `checklist` has no template yet, takes alice as an admin and records its cards in `effects`
+ * (`caseChecklists`); the request's parent
  * issue the case's `materials`, and the repository the case's `proposals`, `release_demos` and `design_decisions`.
  * freee is set up (`connect` links at {@link CASE_ORIGIN}) and alice's freee is linked.
  *
@@ -687,6 +693,7 @@ export async function caseFixture(
 		notices: fakeNotices(noticeStore, effects),
 		relays: fakeRelays(effects),
 		surveys: caseSurveys(surveyStore, effects, now),
+		checklists: caseChecklists(db, effects, now),
 		calendarAgenda: fakeAgenda(effects),
 		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
 		tasks: fakeTasks(effects),
@@ -1117,6 +1124,65 @@ function caseSurveys(
 		names,
 		check: async () => ({ ok: true }),
 		now,
+	};
+}
+
+/**
+ * What `checklist` reaches: no template or checklist yet, names looked up in the cases' Slack workspace
+ * (`slack-workspace.ts`) through `SlackPeople` over a fake Web API, and a confirmation card and announcements recorded
+ * in `effects` instead of being posted. alice is an admin, so that her templates are drafted.
+ */
+function caseChecklists(
+	db: D1Database,
+	effects: FakeEffect[],
+	now: () => number,
+): ChecklistToolDeps {
+	const people = new SlackPeople({
+		botToken: "xoxb-eval",
+		slackTeam: async () => CASE_SLACK_TEAM,
+		allowGuests: async () => false,
+		fetch: caseSlackApi(),
+		now,
+		cache: new Map(),
+	});
+	let posted = 0;
+	const record = (call: string, input: unknown) => {
+		effects.push({ target: "checklist", call, input });
+		posted += 1;
+		return `1700000500.${String(posted).padStart(6, "0")}`;
+	};
+	const poster: ChecklistPoster = {
+		postStarted: async ({ run }) => {
+			const messageId = record("postStarted", { run_id: run.id });
+			return { messageId, threadId: `slack:${run.channelId}:${messageId}` };
+		},
+		remind: async ({ run, assigneeId }) => {
+			record("remind", { run_id: run.id, assignee_id: assigneeId });
+		},
+		postCompleted: async ({ run }) => {
+			record("postCompleted", { run_id: run.id });
+		},
+		refresh: async ({ run }) => {
+			record("refresh", { run_id: run.id, status: run.status });
+		},
+	};
+	return {
+		store: new D1ChecklistStore(db, now),
+		drafts: new D1ChecklistDraftStore(db, now),
+		poster,
+		chat: {
+			postInThread: async (threadId) =>
+				record("postInThread", { thread_id: threadId }),
+		},
+		people,
+		names: async (userIds) =>
+			new Map(
+				CASE_SLACK_PEOPLE.filter((person) =>
+					userIds.includes(person.userId),
+				).map((person) => [person.userId, person.name]),
+			),
+		admins: async (user) =>
+			user.platform === "slack" && user.userId === "U0ALICE",
 	};
 }
 

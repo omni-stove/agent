@@ -538,6 +538,8 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
+			receiveSlackJoin: async () => {},
+			checkChecklistLink: async () => {},
 			status: async () => agentStatus("default", env),
 		}),
 		{
@@ -2739,6 +2741,8 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			runUnattended: async () => null,
 			takeApiTurn: async () => {},
 			watchRuns: async () => {},
+			receiveSlackJoin: async () => {},
+			checkChecklistLink: async () => {},
 			status: async () => agentStatus("default", env),
 		}),
 		{

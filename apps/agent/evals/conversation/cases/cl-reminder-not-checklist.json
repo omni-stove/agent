@@ -1,0 +1,18 @@
+{
+	"aspect": "checklist",
+	"note": "毎月決まった時に知らせるだけで完了を追わない頼みは reminder の set にし、checklist で手順を作らない",
+	"input": {
+		"posts": ["毎月 1 日の 9 時に、月次の締めの作業を始めるよう私に知らせて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"text": { "$includes": "締め" }
+				}
+			}
+		]
+	}
+}

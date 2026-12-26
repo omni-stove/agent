@@ -84,7 +84,8 @@ export type AccessOutput =
 
 /**
  * What {@link accessTool} reaches: `users` holds the registrations, `admins` tells the admins, `root` the root admins
- * (a platform's own admins), `roster` keeps the appointed admins and `settings` the platform-wide access rules.
+ * (a platform's own admins), `roster` keeps the appointed admins and `settings` the platform-wide access rules;
+ * `registered`, when given, is told of each user whose GitHub login `register` stored, and must return at once.
  */
 export interface AccessDeps {
 	users: UserRegistry;
@@ -92,6 +93,7 @@ export interface AccessDeps {
 	root: AdminCheck;
 	roster: AdminRoster;
 	settings: SettingsStore;
+	registered?: (user: ChatUser) => void;
 }
 
 /**
@@ -210,6 +212,10 @@ async function register(
 	if (!outcome.ok) {
 		throw refusalError(outcome);
 	}
+	deps.registered?.({
+		platform: outcome.user.platform,
+		userId: outcome.user.userId,
+	});
 	const words = userWords(context.locale);
 	const who = mention(outcome.user);
 	return {
