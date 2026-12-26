@@ -303,7 +303,11 @@ export class D1ChecklistStore implements ChecklistStore {
 				serializeItems(next.items),
 				next.locale,
 				next.timeZone,
-				revision.trigger === undefined ? current.triggerSince : now,
+				revision.trigger === undefined &&
+					(revision.timeZone === undefined ||
+						next.trigger.kind !== "schedule")
+					? current.triggerSince
+					: now,
 				now,
 				input.id,
 			)
@@ -557,6 +561,13 @@ export class D1ChecklistStore implements ChecklistStore {
 			)
 			.bind(input.runId, input.assigneeId, input.today)
 			.all<ItemRow>();
+		if (results.length > 0) {
+			// A reminder that fails is unclaimed and comes up again, so the run goes behind the others in the next sweep.
+			await this.#db
+				.prepare("UPDATE checklist_runs SET updated_at = ? WHERE id = ?")
+				.bind(this.#now(), input.runId)
+				.run();
+		}
 		return results.map(itemOf).sort((a, b) => a.position - b.position);
 	}
 
@@ -596,6 +607,7 @@ export class D1ChecklistStore implements ChecklistStore {
 			`status = 'active' AND EXISTS (SELECT 1 FROM checklist_run_items i
 				WHERE i.run_id = checklist_runs.id AND i.completed_at IS NULL AND i.condition IS NOT NULL)`,
 			limit,
+			true,
 		);
 	}
 
@@ -627,7 +639,7 @@ export class D1ChecklistStore implements ChecklistStore {
 				FROM checklist_runs r JOIN checklist_run_items i ON i.run_id = r.id
 				WHERE r.status = 'active' AND r.time_zone = ?1 AND i.completed_at IS NULL AND i.due_on <= ?2
 					AND (i.reminded_on IS NULL OR i.reminded_on < ?2)
-				ORDER BY i.run_id, i.assignee_id
+				ORDER BY r.updated_at, i.run_id, i.assignee_id
 				LIMIT ?3`,
 			)
 			.bind(input.timeZone, input.today, input.limit)
@@ -638,10 +650,27 @@ export class D1ChecklistStore implements ChecklistStore {
 		}));
 	}
 
-	async #runs(where: string, limit: number): Promise<ChecklistRun[]> {
+	async #runs(
+		where: string,
+		limit: number,
+		touch = false,
+	): Promise<ChecklistRun[]> {
+		if (touch) {
+			// Stamping the runs it returns sends them behind the others, so that runs the sweep cannot move on do not
+			// keep the oldest slots.
+			const { results } = await this.#db
+				.prepare(
+					`UPDATE checklist_runs SET updated_at = ?
+					WHERE id IN (SELECT id FROM checklist_runs WHERE ${where} ORDER BY updated_at, id LIMIT ?)
+					RETURNING ${RUN_COLUMNS}`,
+				)
+				.bind(this.#now(), limit)
+				.all<RunRow>();
+			return results.map(runOf).sort((a, b) => a.id - b.id);
+		}
 		const { results } = await this.#db
 			.prepare(
-				`SELECT ${RUN_COLUMNS} FROM checklist_runs WHERE ${where} ORDER BY id LIMIT ?`,
+				`SELECT ${RUN_COLUMNS} FROM checklist_runs WHERE ${where} ORDER BY updated_at, id LIMIT ?`,
 			)
 			.bind(limit)
 			.all<RunRow>();

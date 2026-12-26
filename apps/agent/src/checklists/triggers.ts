@@ -54,7 +54,7 @@ export function checkTrigger(trigger: ChecklistTrigger): void {
 			return;
 		}
 		default:
-			return unknownKind(trigger);
+			unknownKind(trigger);
 	}
 }
 
