@@ -293,10 +293,7 @@ export function formatChecklistDay(day: string, locale: Locale): string {
 }
 
 /** Writes what starts a checklist of `trigger`, as the confirmation card shows it. */
-export function triggerText(
-	trigger: ChecklistTrigger,
-	locale: Locale,
-): string {
+export function triggerText(trigger: ChecklistTrigger, locale: Locale): string {
 	const triggers = checklistCardWords(locale).draft.triggers;
 	switch (trigger.kind) {
 		case "team_join":

@@ -42,8 +42,7 @@ export const checklistCardWords = dictionary({
 			progress: (done: number, total: number) =>
 				`${total} 項目中 ${done} 項目が完了`,
 			complete: (number: number) => `✓ ${number} を完了`,
-			hint:
-				"終わった項目のボタンを押してください。押せるのは担当の人と管理者だけです。",
+			hint: "終わった項目のボタンを押してください。押せるのは担当の人と管理者だけです。",
 			completed: "🎉 すべての項目が完了しました。",
 			cancelled: "このチェックリストは取り消されました。",
 		},
@@ -72,8 +71,7 @@ export const checklistCardWords = dictionary({
 			confirmNew: "登録する",
 			confirmRevise: "変える",
 			discard: "やめる",
-			hint:
-				"直したいところはスレッドで返信してください。ボタンを押せるのは agent の管理者だけで、押すまで有効になりません。",
+			hint: "直したいところはスレッドで返信してください。ボタンを押せるのは agent の管理者だけで、押すまで有効になりません。",
 			applied: "✅ 登録しました。",
 			revised: "✅ 変えました。",
 			discarded: "やめました。",
@@ -117,8 +115,7 @@ export const checklistCardWords = dictionary({
 			progress: (done: number, total: number) =>
 				`${done} of ${total} steps done`,
 			complete: (number: number) => `✓ Done ${number}`,
-			hint:
-				"Press a step's button once it is done. Only its assignee and admins can.",
+			hint: "Press a step's button once it is done. Only its assignee and admins can.",
 			completed: "🎉 Every step is done.",
 			cancelled: "This checklist was called off.",
 		},
@@ -149,8 +146,7 @@ export const checklistCardWords = dictionary({
 			confirmNew: "Register",
 			confirmRevise: "Change",
 			discard: "Cancel",
-			hint:
-				"Reply in the thread with what to fix. Only admins of the agent can press the buttons, and nothing takes effect before that.",
+			hint: "Reply in the thread with what to fix. Only admins of the agent can press the buttons, and nothing takes effect before that.",
 			applied: "✅ Registered.",
 			revised: "✅ Changed.",
 			discarded: "Cancelled.",
