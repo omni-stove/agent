@@ -190,10 +190,39 @@ export async function checkConditions(
 	run: ChecklistRun,
 ): Promise<number> {
 	const completed = await completeMet(deps, run);
-	if (completed.length > 0) {
-		await finishRun(deps, run.id);
+	if (completed.length > 0 && !(await finishRun(deps, run.id))) {
+		await redraw(deps, run.id);
 	}
 	return completed.length;
+}
+
+/**
+ * Rewrites the announcement of the checklist `runId` as it now is (`ChecklistPoster.refresh`), when it is posted. A
+ * failure is logged, as the change it shows is already recorded; the announcement shows it on the next change.
+ */
+export async function redraw(
+	deps: Pick<ChecklistDeps, "store" | "poster">,
+	runId: number,
+): Promise<void> {
+	const refresh = deps.poster.refresh;
+	if (refresh === undefined) {
+		return;
+	}
+	try {
+		const run = await deps.store.findRun(runId);
+		if (run === null || run.startPost === null) {
+			return;
+		}
+		await refresh.call(deps.poster, {
+			run,
+			items: await deps.store.items(runId),
+		});
+	} catch (error) {
+		console.error(
+			`could not rewrite the announcement of the checklist ${runId}`,
+			error,
+		);
+	}
 }
 
 /**
@@ -209,6 +238,7 @@ export async function finishRun(
 	if (run === null) {
 		return false;
 	}
+	await redraw(deps, runId);
 	await tellCompleted(deps, run);
 	return true;
 }
@@ -249,31 +279,47 @@ export type CompleteItemOutcome =
 	| { kind: "not_assignee"; item: ChecklistRunItem };
 
 /**
- * Completes the step `position` of the checklist `runId` for `user`, who pressed its button, and finishes the
- * checklist when it was the last ({@link finishRun}). Only its assignee may, and only for a step without a condition.
+ * Completes the step `position` of the checklist `runId` for `user`, who pressed its button, rewrites the
+ * announcement ({@link redraw}) and finishes the checklist when it was the last ({@link finishRun}). Only its assignee
+ * may, or an admin of the agent when `deps.admins` is given, and only for a step without a condition. Whether `user`
+ * has used the agent before does not matter, so that someone who has just joined can complete their own steps.
  *
  * @returns What happened, for the reply to `user`. A failure to tell that the checklist is finished is logged and left
  *   for the next sweep; the step stays done.
  */
 export async function completeItem(
-	deps: ChecklistDeps,
+	deps: ChecklistDeps & { admins?: AdminCheck },
 	input: { runId: number; position: number; user: ChatUser },
 ): Promise<CompleteItemOutcome> {
 	const run = await deps.store.findRun(input.runId);
 	if (run === null || run.platform !== input.user.platform) {
 		return { kind: "not_found" };
 	}
-	const done = await deps.store.completeItem({
-		runId: input.runId,
-		position: input.position,
-		by: input.user.userId,
-	});
+	const attempt = (admin: boolean) =>
+		deps.store.completeItem({
+			runId: input.runId,
+			position: input.position,
+			by: input.user.userId,
+			admin,
+		});
+	let done = await attempt(false);
+	if (
+		done === null &&
+		deps.admins !== undefined &&
+		(await mayOverride(deps, input)) &&
+		(await deps.admins(input.user))
+	) {
+		done = await attempt(true);
+	}
 	if (done !== null) {
 		let finished = false;
 		try {
 			finished = await finishRun(deps, input.runId);
 		} catch (error) {
 			console.error(`could not finish the checklist ${input.runId}`, error);
+		}
+		if (!finished) {
+			await redraw(deps, input.runId);
 		}
 		return { kind: "done", item: done, finished };
 	}
@@ -296,6 +342,96 @@ export async function completeItem(
 		return { kind: "automatic", item };
 	}
 	return { kind: "not_assignee", item };
+}
+
+/**
+ * Whether an admin's press could complete the step at all: it is there, not done, without a condition, in an active
+ * checklist. Asked before the admin check, which calls the platform, so that a press that cannot complete anything
+ * does not.
+ */
+async function mayOverride(
+	deps: Pick<ChecklistDeps, "store">,
+	input: { runId: number; position: number },
+): Promise<boolean> {
+	const [run, items] = await Promise.all([
+		deps.store.findRun(input.runId),
+		deps.store.items(input.runId),
+	]);
+	const item = items.find((each) => each.position === input.position);
+	return (
+		run?.status === "active" &&
+		item !== undefined &&
+		item.completedAt === null &&
+		item.condition === null
+	);
+}
+
+/** Why giving a step to someone else did not, or that it did. */
+export type ReassignItemOutcome =
+	| { kind: "done"; before: ChecklistRunItem; item: ChecklistRunItem }
+	| { kind: "not_found" }
+	| { kind: "forbidden"; item: ChecklistRunItem }
+	| { kind: "already_done"; item: ChecklistRunItem }
+	| { kind: "not_active"; run: ChecklistRun };
+
+/**
+ * Gives the step `position` of the checklist `runId` to `assigneeId`, for `user`, who has to be an admin of the agent
+ * or the step's assignee handing it over, and rewrites the announcement ({@link redraw}). The new assignee is reminded
+ * of it from the next sweep; a condition is checked for them from then on.
+ *
+ * @returns What happened, for the reply to `user`.
+ */
+export async function reassignItem(
+	deps: Pick<ChecklistDeps, "store" | "poster"> & { admins: AdminCheck },
+	input: {
+		runId: number;
+		position: number;
+		assigneeId: string;
+		user: ChatUser;
+	},
+): Promise<ReassignItemOutcome> {
+	const run = await deps.store.findRun(input.runId);
+	if (run === null || run.platform !== input.user.platform) {
+		return { kind: "not_found" };
+	}
+	const before = (await deps.store.items(input.runId)).find(
+		(each) => each.position === input.position,
+	);
+	if (before === undefined) {
+		return { kind: "not_found" };
+	}
+	if (before.completedAt !== null) {
+		return { kind: "already_done", item: before };
+	}
+	if (run.status !== "active") {
+		return { kind: "not_active", run };
+	}
+	if (
+		before.assigneeId !== input.user.userId &&
+		!(await deps.admins(input.user))
+	) {
+		return { kind: "forbidden", item: before };
+	}
+	const item = await deps.store.reassignItem({
+		runId: input.runId,
+		position: input.position,
+		assigneeId: input.assigneeId,
+	});
+	if (item === null) {
+		const [current, items] = await Promise.all([
+			deps.store.findRun(input.runId),
+			deps.store.items(input.runId),
+		]);
+		const now = items.find((each) => each.position === input.position);
+		if (current === null || now === undefined) {
+			return { kind: "not_found" };
+		}
+		return now.completedAt !== null
+			? { kind: "already_done", item: now }
+			: { kind: "not_active", run: current };
+	}
+	await redraw(deps, input.runId);
+	return { kind: "done", before, item };
 }
 
 /**
@@ -357,12 +493,16 @@ export type CancelRunOutcome =
 
 /**
  * Calls off the checklist `runId` for `user`, who has to be an admin of the agent. Its steps are no longer reminded of
- * and it is not announced if it was not yet.
+ * and it is not announced if it was not yet; an announcement already posted is rewritten as called off when
+ * `deps.poster` is given ({@link redraw}).
  *
  * @returns What happened, for the reply to `user`.
  */
 export async function cancelRun(
-	deps: Pick<ChecklistDeps, "store"> & { admins: AdminCheck },
+	deps: Pick<ChecklistDeps, "store"> & {
+		admins: AdminCheck;
+		poster?: ChecklistPoster;
+	},
 	input: { runId: number; user: ChatUser },
 ): Promise<CancelRunOutcome> {
 	const run = await deps.store.findRun(input.runId);
@@ -377,6 +517,9 @@ export async function cancelRun(
 		by: input.user.userId,
 	});
 	if (cancelled !== null) {
+		if (deps.poster !== undefined) {
+			await redraw({ store: deps.store, poster: deps.poster }, input.runId);
+		}
 		return { kind: "done", run: cancelled };
 	}
 	const current = await deps.store.findRun(input.runId);
@@ -391,6 +534,7 @@ export type TemplateOutcome =
 	| { kind: "not_admin" }
 	| { kind: "not_found" }
 	| { kind: "name_taken" }
+	| { kind: "changed" }
 	| { kind: "invalid"; reason: string };
 
 /**
@@ -426,13 +570,19 @@ export async function registerTemplate(
 
 /**
  * Changes the template `id` for `user`, who has to be an admin of the agent. The checklists already started from it
- * keep their steps.
+ * keep their steps. With `ifUpdatedAt`, the template is changed only while its `updatedAt` is that.
  *
- * @returns What happened, with what does not fit when it does not.
+ * @returns What happened, with what does not fit when it does not; `changed` when the template was changed by someone
+ *   else since `ifUpdatedAt`, or while this change was being made.
  */
 export async function reviseTemplate(
 	deps: Pick<ChecklistDeps, "store"> & { admins: AdminCheck },
-	input: { user: ChatUser; id: number; revision: ChecklistTemplateRevision },
+	input: {
+		user: ChatUser;
+		id: number;
+		revision: ChecklistTemplateRevision;
+		ifUpdatedAt?: number;
+	},
 ): Promise<TemplateOutcome> {
 	if (!(await deps.admins(input.user))) {
 		return { kind: "not_admin" };
@@ -441,18 +591,59 @@ export async function reviseTemplate(
 	if (current === null || current.platform !== input.user.platform) {
 		return { kind: "not_found" };
 	}
+	const expected = input.ifUpdatedAt ?? current.updatedAt;
+	if (current.updatedAt !== expected) {
+		return { kind: "changed" };
+	}
 	let template: ChecklistTemplate | null;
 	try {
 		template = await deps.store.updateTemplate({
 			id: input.id,
 			revision: input.revision,
+			ifUpdatedAt: expected,
 		});
 	} catch (error) {
 		return invalid(error);
 	}
-	return template === null
+	if (template !== null) {
+		return { kind: "done", template };
+	}
+	const after = await deps.store.findTemplate(input.id);
+	if (after === null) {
+		return { kind: "not_found" };
+	}
+	return after.updatedAt === expected
 		? { kind: "name_taken" }
-		: { kind: "done", template };
+		: { kind: "changed" };
+}
+
+/** Why deleting a template did not, or that it did. */
+export type DeleteTemplateOutcome =
+	| { kind: "done"; template: ChecklistTemplate }
+	| { kind: "not_admin" }
+	| { kind: "not_found" };
+
+/**
+ * Deletes the template `id` for `user`, who has to be an admin of the agent. The checklists already started from it go
+ * on to their end.
+ *
+ * @returns What happened; `done` carries the template as it was.
+ */
+export async function deleteTemplate(
+	deps: Pick<ChecklistDeps, "store"> & { admins: AdminCheck },
+	input: { user: ChatUser; id: number },
+): Promise<DeleteTemplateOutcome> {
+	if (!(await deps.admins(input.user))) {
+		return { kind: "not_admin" };
+	}
+	const current = await deps.store.findTemplate(input.id);
+	if (current === null || current.platform !== input.user.platform) {
+		return { kind: "not_found" };
+	}
+	const deleted = await deps.store.deleteTemplate(input.id);
+	return deleted === null
+		? { kind: "not_found" }
+		: { kind: "done", template: deleted };
 }
 
 function invalid(error: unknown): TemplateOutcome {

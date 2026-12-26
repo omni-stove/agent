@@ -42,15 +42,32 @@ export interface ChecklistStore {
 	 * Changes the template `id`. The checklists already started from it keep the steps they copied. Setting the trigger
 	 * moves `triggerSince` to now, even to the same trigger.
 	 *
-	 * @returns The template as it now is, or `null` when it is not recorded or the new name is another's.
+	 * With `ifUpdatedAt`, it changes the template only while its `updatedAt` is that, so that a change made over an
+	 * older version does not overwrite a newer one.
+	 *
+	 * @returns The template as it now is, or `null` when it is not recorded, the new name is another's, or its
+	 *   `updatedAt` is not `ifUpdatedAt`.
 	 * @throws If the template after the change does not fit (`checkTemplate`).
 	 */
 	updateTemplate(input: {
 		id: number;
 		revision: ChecklistTemplateRevision;
+		ifUpdatedAt?: number;
 	}): Promise<ChecklistTemplate | null>;
-	/** Returns the template `id`, or `null`. */
+	/** Returns the template `id`, or `null` when it is not recorded or was deleted. */
 	findTemplate(id: number): Promise<ChecklistTemplate | null>;
+	/**
+	 * Returns the templates on `platform` that are not deleted, by name. One whose trigger or steps this code cannot
+	 * read is logged and left out.
+	 */
+	listTemplates(platform: Platform): Promise<ChecklistTemplate[]>;
+	/**
+	 * Deletes the template `id`: it starts no more checklists and its name is free, while the checklists already
+	 * started from it go on with the steps they copied.
+	 *
+	 * @returns The template as it was, or `null` when it is not recorded or was deleted already.
+	 */
+	deleteTemplate(id: number): Promise<ChecklistTemplate | null>;
 	/**
 	 * Returns the templates on `platform` whose trigger is of `kind`, the oldest first. One whose trigger or steps this
 	 * code cannot read is logged and left out.
@@ -76,9 +93,14 @@ export interface ChecklistStore {
 	findRun(id: number): Promise<ChecklistRun | null>;
 	/** Returns the steps of the checklist `runId` in order. */
 	items(runId: number): Promise<ChecklistRunItem[]>;
+	/** Returns up to `limit` active checklists on `platform`, the oldest first. */
+	activeRuns(input: {
+		platform: Platform;
+		limit: number;
+	}): Promise<ChecklistRun[]>;
 	/**
-	 * Completes the step `position` of the active checklist `runId`: by `by`, who has to be its assignee, or by its
-	 * condition when `by` is `null`, which the step has to have.
+	 * Completes the step `position` of the active checklist `runId`: by `by`, who has to be its assignee unless
+	 * `admin` says they are an admin of the agent, or by its condition when `by` is `null`, which the step has to have.
 	 *
 	 * @returns The step as it now is, or `null` (nothing changed) when it is not recorded, done already, its checklist
 	 *   is not active, or it is not one `by` may complete.
@@ -87,6 +109,19 @@ export interface ChecklistStore {
 		runId: number;
 		position: number;
 		by: string | null;
+		admin?: boolean;
+	}): Promise<ChecklistRunItem | null>;
+	/**
+	 * Gives the step `position` of the active checklist `runId`, not done yet, to `assigneeId`, who is reminded of it
+	 * afresh.
+	 *
+	 * @returns The step as it now is, or `null` (nothing changed) when it is not recorded, done already or its
+	 *   checklist is not active.
+	 */
+	reassignItem(input: {
+		runId: number;
+		position: number;
+		assigneeId: string;
 	}): Promise<ChecklistRunItem | null>;
 	/**
 	 * Moves the checklist `id` from `active` to `completed` when every step is done.
@@ -270,9 +305,14 @@ export class D1ChecklistStore implements ChecklistStore {
 	async updateTemplate(input: {
 		id: number;
 		revision: ChecklistTemplateRevision;
+		ifUpdatedAt?: number;
 	}): Promise<ChecklistTemplate | null> {
 		const current = await this.findTemplate(input.id);
-		if (current === null) {
+		if (
+			current === null ||
+			(input.ifUpdatedAt !== undefined &&
+				current.updatedAt !== input.ifUpdatedAt)
+		) {
 			return null;
 		}
 		const revision = input.revision;
@@ -292,7 +332,7 @@ export class D1ChecklistStore implements ChecklistStore {
 			.prepare(
 				`UPDATE OR IGNORE checklist_templates SET name = ?, trigger_kind = ?, trigger_config = ?, channel_id = ?,
 					items = ?, locale = ?, time_zone = ?, trigger_since = ?, updated_at = ?
-				WHERE id = ?
+				WHERE id = ? AND deleted_at IS NULL AND updated_at = ?
 				RETURNING ${TEMPLATE_COLUMNS}`,
 			)
 			.bind(
@@ -309,6 +349,7 @@ export class D1ChecklistStore implements ChecklistStore {
 					: now,
 				now,
 				input.id,
+				current.updatedAt,
 			)
 			.first<TemplateRow>();
 		return row === null ? null : templateOf(row);
@@ -317,9 +358,34 @@ export class D1ChecklistStore implements ChecklistStore {
 	async findTemplate(id: number): Promise<ChecklistTemplate | null> {
 		const row = await this.#db
 			.prepare(
-				`SELECT ${TEMPLATE_COLUMNS} FROM checklist_templates WHERE id = ?`,
+				`SELECT ${TEMPLATE_COLUMNS} FROM checklist_templates WHERE id = ? AND deleted_at IS NULL`,
 			)
 			.bind(id)
+			.first<TemplateRow>();
+		return row === null ? null : templateOf(row);
+	}
+
+	async listTemplates(platform: Platform): Promise<ChecklistTemplate[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${TEMPLATE_COLUMNS} FROM checklist_templates
+				WHERE platform = ? AND deleted_at IS NULL
+				ORDER BY name COLLATE NOCASE, id`,
+			)
+			.bind(platform)
+			.all<TemplateRow>();
+		return readableTemplates(results);
+	}
+
+	async deleteTemplate(id: number): Promise<ChecklistTemplate | null> {
+		const now = this.#now();
+		const row = await this.#db
+			.prepare(
+				`UPDATE checklist_templates SET deleted_at = ?, updated_at = ?
+				WHERE id = ? AND deleted_at IS NULL
+				RETURNING ${TEMPLATE_COLUMNS}`,
+			)
+			.bind(now, now, id)
 			.first<TemplateRow>();
 		return row === null ? null : templateOf(row);
 	}
@@ -331,20 +397,12 @@ export class D1ChecklistStore implements ChecklistStore {
 		const { results } = await this.#db
 			.prepare(
 				`SELECT ${TEMPLATE_COLUMNS} FROM checklist_templates
-				WHERE platform = ? AND trigger_kind = ?
+				WHERE platform = ? AND trigger_kind = ? AND deleted_at IS NULL
 				ORDER BY id`,
 			)
 			.bind(input.platform, input.kind)
 			.all<TemplateRow>();
-		const templates: ChecklistTemplate[] = [];
-		for (const row of results) {
-			try {
-				templates.push(templateOf(row));
-			} catch (error) {
-				console.error(`could not read the checklist template ${row.id}`, error);
-			}
-		}
-		return templates;
+		return readableTemplates(results);
 	}
 
 	async start(input: {
@@ -436,15 +494,31 @@ export class D1ChecklistStore implements ChecklistStore {
 		return results.map(itemOf);
 	}
 
+	async activeRuns(input: {
+		platform: Platform;
+		limit: number;
+	}): Promise<ChecklistRun[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${RUN_COLUMNS} FROM checklist_runs WHERE platform = ? AND status = 'active' ORDER BY id LIMIT ?`,
+			)
+			.bind(input.platform, input.limit)
+			.all<RunRow>();
+		return results.map(runOf);
+	}
+
 	async completeItem(input: {
 		runId: number;
 		position: number;
 		by: string | null;
+		admin?: boolean;
 	}): Promise<ChecklistRunItem | null> {
 		const who =
 			input.by === null
 				? "condition IS NOT NULL"
-				: "condition IS NULL AND assignee_id = ?4";
+				: input.admin === true
+					? "condition IS NULL"
+					: "condition IS NULL AND assignee_id = ?4";
 		const row = await this.#db
 			.prepare(
 				`UPDATE checklist_run_items SET completed_at = ?3, completed_by = ?4
@@ -454,6 +528,29 @@ export class D1ChecklistStore implements ChecklistStore {
 			)
 			.bind(input.runId, input.position, this.#now(), input.by)
 			.first<ItemRow>();
+		return row === null ? null : itemOf(row);
+	}
+
+	async reassignItem(input: {
+		runId: number;
+		position: number;
+		assigneeId: string;
+	}): Promise<ChecklistRunItem | null> {
+		const row = await this.#db
+			.prepare(
+				`UPDATE checklist_run_items SET assignee_kind = 'user', assignee_id = ?3, reminded_on = NULL
+				WHERE run_id = ?1 AND position = ?2 AND completed_at IS NULL
+					AND EXISTS (SELECT 1 FROM checklist_runs r WHERE r.id = ?1 AND r.status = 'active')
+				RETURNING ${ITEM_COLUMNS}`,
+			)
+			.bind(input.runId, input.position, input.assigneeId.trim())
+			.first<ItemRow>();
+		if (row !== null) {
+			await this.#db
+				.prepare("UPDATE checklist_runs SET updated_at = ? WHERE id = ?")
+				.bind(this.#now(), input.runId)
+				.run();
+		}
 		return row === null ? null : itemOf(row);
 	}
 
@@ -675,6 +772,18 @@ export class D1ChecklistStore implements ChecklistStore {
 			.all<RunRow>();
 		return results.map(runOf);
 	}
+}
+
+function readableTemplates(rows: readonly TemplateRow[]): ChecklistTemplate[] {
+	const templates: ChecklistTemplate[] = [];
+	for (const row of rows) {
+		try {
+			templates.push(templateOf(row));
+		} catch (error) {
+			console.error(`could not read the checklist template ${row.id}`, error);
+		}
+	}
+	return templates;
 }
 
 function templateOf(row: TemplateRow): ChecklistTemplate {
