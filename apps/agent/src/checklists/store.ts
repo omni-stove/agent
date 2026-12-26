@@ -304,8 +304,7 @@ export class D1ChecklistStore implements ChecklistStore {
 				next.locale,
 				next.timeZone,
 				revision.trigger === undefined &&
-					(revision.timeZone === undefined ||
-						next.trigger.kind !== "schedule")
+					(revision.timeZone === undefined || next.trigger.kind !== "schedule")
 					? current.triggerSince
 					: now,
 				now,
