@@ -341,11 +341,12 @@ export class D1ApprovalStore implements ApprovalStore {
 			sets.push(
 				"status = 'gathering'",
 				"materials = NULL",
-				"gather_attempts = 0",
 			);
 		}
 		// A process gathering the revision before can no longer record it, so the next one need not wait out its lease.
+		// Its attempt never stopped on its own, so it must not count against the next gathering's limit.
 		sets.push(
+			"gather_attempts = 0",
 			"gather_lease_until = NULL",
 			"revision = revision + 1",
 			"updated_at = ?",
