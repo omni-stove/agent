@@ -924,8 +924,8 @@ function fakeBookings(
 
 /**
  * What `reminder`'s `set`, `list` and `cancel` reach over `store`: each send scheduled or cancelled is recorded in `effects` instead of
- * reaching the thread Agent's schedule. The prompts can be set, as the thread's runner is given, but none comes due
- * within a case, so the runner is never called.
+ * reaching the thread Agent's schedule. The prompts, the weekly report drafts and an agenda's meeting prep can be set,
+ * as the thread's runners are given, but none comes due within a case, so the runners are never called.
  */
 function fakeNotices(
 	store: NoticeStore,
@@ -934,6 +934,8 @@ function fakeNotices(
 	let scheduled = 0;
 	return {
 		store,
+		weeklyReports: true,
+		meetingPrep: true,
 		async scheduleNotice(at, payload) {
 			effects.push({
 				target: "notice",

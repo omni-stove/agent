@@ -156,6 +156,12 @@ import { confidentialChannelCheckFor } from "../mail-replies/channels";
 import { mailAccountsFor } from "../mail-replies/mailboxes";
 import { mailReplyStoreFor } from "../mail-replies/store";
 import { mailboxesFor, mailReplyFlowFor } from "../mail-replies/worker";
+import {
+	type MeetingPrepPress,
+	readMeetingPrep,
+} from "../meeting-prep/actions";
+import type { MeetingPrepActionPayload } from "../meeting-prep/card";
+import { type MeetingPrep, meetingPrepFor } from "../meeting-prep/prep";
 import type { MeetingActionPayload } from "../meetings/card";
 import {
 	MeetingDesk,
@@ -167,11 +173,14 @@ import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { DesignDecisions } from "../non-goals/design-decisions";
 import {
+	type AgendaMeetingPrep,
 	handleNotice,
 	NOTICE_KIND,
 	PromptRequesterNotAllowedError,
 	type PromptRunner,
+	type WeeklyReportRunner,
 } from "../notices/notices";
+import { MeetingPrepNoteStore } from "../notices/prep-notes";
 import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
@@ -270,6 +279,7 @@ import type { AdminCheck } from "../users/admins";
 import { membershipFor } from "../users/membership";
 import { userRegistryFor } from "../users/registry";
 import { type WebPageStore, webPagesFor } from "../web-pages/store";
+import { type WeeklyReport, weeklyReportFor } from "../weekly-report/report";
 import { type XSearcher, xSearchFrom } from "../x-search/client";
 import type { SqlRun } from "./thread-schema";
 
@@ -436,6 +446,15 @@ export interface ThreadSessionDeps {
 	 */
 	tasks?: GoogleTasksClient;
 	/**
+	 * Drafts the weekly reports of the `weekly_report` reminders (`reminder`'s `set` with `weekly_report`); defaults to
+	 * `weeklyReportFor(env)`.
+	 */
+	weeklyReport?: Pick<WeeklyReport, "draft">;
+	/**
+	 * Writes the prep of the meetings of the morning agendas set with `meeting_prep`; defaults to `meetingPrepFor(env)`.
+	 */
+	meetingPrep?: Pick<MeetingPrep, "prepare">;
+	/**
 	 * The people's mailboxes and their links, for `mail` and `mail_watch`; defaults to Gmail, Outlook and IMAP over the
 	 * users' links in D1 (`mailboxesFor` with {@link ThreadSessionDeps.imapConnect}, `gmailLinksFor`, `mailAccountsFor`).
 	 */
@@ -599,6 +618,7 @@ export class ThreadSession {
 	readonly #imageRequests: ImageRequestStore;
 	readonly #threadImages: ThreadImageStore;
 	readonly #notices: NoticeStore;
+	readonly #prepNotes: MeetingPrepNoteStore;
 	readonly #meetings: MeetingStore;
 	#meetingDesk: MeetingDesk | undefined;
 	readonly #calendarChanges: CalendarChangeStore;
@@ -635,9 +655,11 @@ export class ThreadSession {
 			this.#locale,
 		);
 		this.#notices = new NoticeStore(deps.run, deps.now);
+		this.#prepNotes = new MeetingPrepNoteStore(deps.run, deps.now);
 		this.#meetings = new MeetingStore(deps.run, deps.now);
 		this.#calendarChanges = new CalendarChangeStore(deps.run, deps.now);
 		const prompt = this.#promptRunner();
+		const weeklyReport = this.#weeklyReportRunner();
 		this.handleNotices(
 			NOTICE_KIND,
 			handleNotice({
@@ -651,6 +673,10 @@ export class ThreadSession {
 				agenda: this.#calendarAgendaOf(),
 				tasks: this.#tasksOf(),
 				...(prompt === undefined ? {} : { prompt }),
+				...(weeklyReport === undefined ? {} : { weeklyReport }),
+				meetingPrep: this.#agendaMeetingPrep(),
+				// Kept as the agent's reply, so that a reply in the thread is answered with the draft in view.
+				remember: (user, markdown) => this.#history.record(user, [], markdown),
 				now: deps.now,
 			}),
 		);
@@ -1016,6 +1042,9 @@ export class ThreadSession {
 				...(this.#promptRunner() === undefined
 					? {}
 					: { unattendedRun: (run) => this.runUnattended(run) }),
+				weeklyReports: this.#weeklyReportRunner() !== undefined,
+				// The prep is shown to its owner alone, which only Slack's ephemeral messages can do in a thread.
+				meetingPrep: platformOfThread(this.#deps.threadId)?.name === "slack",
 			},
 			...(this.#deps.postToChannel === undefined
 				? {}
@@ -1149,6 +1178,109 @@ export class ThreadSession {
 			channelId: location.channel.channelId,
 			threadId: this.#deps.threadId,
 		};
+	}
+
+	/**
+	 * Returns what drafts the thread's `weekly_report` reminders, or `undefined` when the thread ID is not one of a
+	 * known platform's. Each draft checks again that who set it may still use the agent (throwing
+	 * `PromptRequesterNotAllowedError` when not), does nothing while the thread's channel has its reminders turned off,
+	 * and looks at the merged pull requests of every repo a channel is bound to. Its tokens are recorded as the
+	 * conversation's in this thread, under the channel's bound repo.
+	 */
+	#weeklyReportRunner(): WeeklyReportRunner | undefined {
+		const location = platformOfThread(this.#deps.threadId)?.parseThreadId(
+			this.#deps.threadId,
+		);
+		if (location === null || location === undefined) {
+			return undefined;
+		}
+		return async (input) => {
+			const membership = this.#deps.membership ?? membershipFor(this.#deps.env);
+			if (!(await membership(input.user))) {
+				throw new PromptRequesterNotAllowedError(
+					`${input.user.platform}:${input.user.userId} may no longer use the agent`,
+				);
+			}
+			if ((await this.#disabledTools(location.channel)).has("reminders")) {
+				console.info(
+					`a weekly report in ${this.#deps.threadId} was not drafted: reminders are turned off in its channel`,
+				);
+				return null;
+			}
+			const config = await this.#bindings().load();
+			const channels = this.#deps.channels ?? new ConfigChannelResolver(config);
+			const bound = repoForChannel(channels, location.channel, this.locale());
+			const repos = new Map<string, RepoName>();
+			for (const binding of config.channels) {
+				repos.set(binding.repo.toLowerCase(), binding.repo as RepoName);
+			}
+			const report =
+				this.#deps.weeklyReport ??
+				weeklyReportFor(this.#deps.env, {
+					locale: this.#locale,
+					messages: this.#messagesClient(),
+				});
+			return report.draft({
+				...input,
+				repos: [...repos.values()],
+				usage: {
+					threadId: this.#deps.threadId,
+					repo: bound.ok ? bound.repo : null,
+				},
+			});
+		};
+	}
+
+	/**
+	 * Returns what writes and keeps the prep of the meetings of the thread's morning agendas set with `meeting_prep`.
+	 * Its tokens are recorded as the conversation's in this thread, under the channel's bound repo when it can be read.
+	 */
+	#agendaMeetingPrep(): AgendaMeetingPrep {
+		return {
+			notes: this.#prepNotes,
+			prepare: async ({ user, events }) => {
+				let repo: RepoName | null = null;
+				try {
+					const channel = await this.#boundChannel();
+					if (channel !== null) {
+						const channels =
+							this.#deps.channels ??
+							new ConfigChannelResolver(await this.#bindings().load());
+						repo = channels.resolve(channel);
+					}
+				} catch (error) {
+					console.warn(
+						`could not read the repo of ${this.#deps.threadId} for the meeting prep's usage`,
+						error,
+					);
+				}
+				const prep =
+					this.#deps.meetingPrep ??
+					meetingPrepFor(this.#deps.env, {
+						locale: this.#locale,
+						messages: this.#messagesClient(),
+						...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
+					});
+				return prep.prepare({
+					user,
+					events,
+					usage: { threadId: this.#deps.threadId, repo },
+				});
+			},
+		};
+	}
+
+	/**
+	 * Reads the prep a press of ［準備メモ］ on a prep card asks for, for `user` who pressed it (`readMeetingPrep`):
+	 * only who set the agenda that wrote it is shown it; anyone else is told so, without anything of it.
+	 *
+	 * @feature reminder
+	 */
+	pressMeetingPrepButton(
+		payload: MeetingPrepActionPayload,
+		user: ChatUser,
+	): MeetingPrepPress {
+		return readMeetingPrep(this.#prepNotes, payload, user, this.locale());
 	}
 
 	/**

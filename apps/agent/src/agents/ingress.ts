@@ -46,6 +46,8 @@ import type {
 import { imageTemplatesFor } from "../images/templates";
 import { outsideConfidentialChannel } from "../mail-replies/channels";
 import { mailReplyStoreFor } from "../mail-replies/store";
+import type { MeetingPrepPress } from "../meeting-prep/actions";
+import type { MeetingPrepActionPayload } from "../meeting-prep/card";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
@@ -873,6 +875,14 @@ export class IngressAgent extends Agent<Env> {
 					payload,
 					user,
 				) as Promise<CalendarChangeOutcome>,
+			pressMeetingPrepButton: (
+				payload: MeetingPrepActionPayload,
+				user: ChatUser,
+			) =>
+				thread.pressMeetingPrepButton(
+					payload,
+					user,
+				) as Promise<MeetingPrepPress>,
 			receivePlannerResult: (webhook: PlannerWebhook) =>
 				thread.receivePlannerResult(webhook) as Promise<ThreadPost[]>,
 			receiveResult: (issue, envelope) =>

@@ -394,6 +394,7 @@ describe("ChatIngress につないだとき", () => {
 				kind: "rejected",
 				reason: "unused",
 			}),
+			pressMeetingPrepButton: () => ({ kind: "rejected", reason: "unused" }),
 			receivePlannerResult: async () => [],
 			receiveResult: async () => [],
 			receiveGitHubEvent: async () => [],

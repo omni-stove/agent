@@ -272,7 +272,15 @@ function slackCreateRefusal(
 	}
 }
 
-async function inviteToSlackChannel(
+/**
+ * Adds the Slack user `userId` to the channel `channelId` with `conversations.invite` (scope `channels:manage` for a
+ * public channel), as `create_channel` does for its requester and the checklists for the person who joined. Someone
+ * already in it counts as invited. Failures are logged.
+ *
+ * @param token The bot's token. `fetcher` is the global `fetch` or a test's fake.
+ * @returns How it ended; `unknown` when Slack did not answer, so they may be in it or not.
+ */
+export async function inviteToSlackChannel(
 	channelId: string,
 	userId: string,
 	token: string,

@@ -565,6 +565,29 @@ sequenceDiagram
     A-->>U: メンションつきで、その日の予定と ToDo
 ```
 
+### 会議の準備メモ
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    actor O as ほかの人
+    participant A as agent
+    participant G as Google Calendar / Drive / Tasks
+
+    U->>A: @agent 毎朝予定を準備メモ付きで教えて（Slack だけ）
+    A-->>U: 朝の予定まとめの番号と、準備メモのボタンを付けること
+    Note over A: 平日の時刻になる
+    A-->>U: 今までと同じ、その日の予定と ToDo
+    A->>G: 同じ繰り返し予定の前回の議事録・文字起こしと、完了した ToDo を頼んだ人の権限で読む
+    A->>A: 前回の決定事項と残りの TODO をまとめ、スレッドには出さずに残す
+    A-->>U: 前回の記録がある会議ごとの［準備メモ］ボタン（議事録の中身は出さない）
+    alt 頼んだ本人が押す
+        A-->>U: 本人にだけ見える形で、決定事項・担当つきの TODO・元の文書のリンク
+    else ほかの人が押す
+        A-->>O: 本人にだけ見える形で、頼んだ本人しか見られないこと（中身は出さない）
+    end
+```
+
 ### ToDo
 
 `/todo`
@@ -620,6 +643,29 @@ sequenceDiagram
         Note over A: 何も投稿しない
     end
     Note over A: チャンネルでリマインダーを止めると、調べものも止まる
+```
+
+### 週報の下書き
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant S as Google / GitHub / Slack
+
+    U->>A: @agent 毎週、週報の下書きを出して / #dev と #sales の投稿も入れて
+    A-->>U: 週報の下書きの番号と、次に出す日時（言われなければ金曜 17:00、祝日も出す）
+    Note over A: 頼んだ人にだけ出す。誰にも自動では登録しない
+    Note over A: 時刻になる
+    A->>S: その前の 1 週間の、頼んだ人の予定・完了した ToDo・merge された PR・チャンネルでの本人の投稿を読む
+    alt 材料がある
+        A-->>U: 本人へのメンションつきで、やったこと・決まったこと・来週の予定の下書き（項目に元のリンク）
+        U->>A: 返信で直してほしいところを伝える
+        A-->>U: 直した下書き
+    else 材料が無い
+        A-->>U: 材料が無かったので下書きを作らなかったこと
+    end
+    Note over A: 「毎週金曜に週報を促して」は文を届けるリマインダーのまま。取り消すと出なくなる
 ```
 
 ### 別のチャンネルに届ける
