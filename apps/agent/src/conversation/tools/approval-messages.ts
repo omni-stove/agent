@@ -55,7 +55,7 @@ export const approvalToolWords = dictionary({
 		conflict: (status: string) =>
 			`この依頼はいま「${status}」なので、それはできない。`,
 		failed: (reason: string) => `Slack に投稿できなかった: ${reason}`,
-		refused: (reason: ApprovalRefusal) =>
+		refused: (reason: ApprovalRefusal): string =>
 			reason === "self_approval"
 				? "頼んだ人を承認者にはできない。"
 				: "差し戻しには理由が要る。",
