@@ -7,8 +7,8 @@ import {
 	remindAssignee,
 	reminderDay,
 	startFromTemplate,
-	templateAllowed,
 	tellCompleted,
+	templateAllowed,
 } from "./desk";
 import { scheduledTime } from "./triggers";
 

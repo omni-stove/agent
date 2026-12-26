@@ -541,10 +541,7 @@ export function createApp(
 				try {
 					await (await ingressFor(c.env)).receiveSlackJoin(join);
 				} catch (error) {
-					console.error(
-						"the ingress Agent could not take a Slack join",
-						error,
-					);
+					console.error("the ingress Agent could not take a Slack join", error);
 					return c.json({ error: "the agent could not take the event" }, 500);
 				}
 				return c.body(null, 200);
