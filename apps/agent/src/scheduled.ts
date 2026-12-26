@@ -45,6 +45,12 @@ export interface ScheduledJobs {
 	 * (`IngressAgent.patrolChecklists`).
 	 */
 	patrolChecklists(): Promise<unknown>;
+	/**
+	 * Moves the approvals on (`approval`): goes on gathering the materials a process stopped gathering, ends those whose
+	 * approver's card a process stopped posting, and reminds the approvers and tells the requesters that are due
+	 * (`IngressAgent.patrolApprovals`).
+	 */
+	patrolApprovals(): Promise<unknown>;
 }
 
 /**
@@ -56,7 +62,9 @@ export interface ScheduledJobs {
  *   searches the mail watches' mailboxes, then moves on the mail being answered, so that a message taken by the
  *   patrol, or one whose process stopped halfway, goes on within 5 minutes; and moves on the questions asked of
  *   people, so that a reminder or the results go out within 5 minutes of their time; and moves the checklists on, so
- *   that a scheduled one starts, a step whose condition is met is completed and a reminder goes out within 5 minutes.
+ *   that a scheduled one starts, a step whose condition is met is completed and a reminder goes out within 5 minutes;
+ *   and moves the approvals on, so that a confirmation card whose materials stopped being gathered, and a reminder to
+ *   an approver, go out within 5 minutes.
  * - 23:00 UTC Sunday to Thursday (8:00 JST Monday to Friday): unless the JST day is a day off in Japan (see
  *   {@link isJapaneseDayOff}), posts what was merged since the previous weekday morning that was not a day off,
  *   then the open pull requests, then closes the proposals left unanswered and dispatches the proposers, then posts
@@ -88,6 +96,7 @@ export async function runScheduled(
 		attempt("checklists: could not be patrolled", () =>
 			jobs.patrolChecklists(),
 		),
+		attempt("approvals: could not be patrolled", () => jobs.patrolApprovals()),
 		postDigests(event.scheduledTime, jobs),
 	]);
 }

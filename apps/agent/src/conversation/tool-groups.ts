@@ -34,6 +34,10 @@ export const TOOL_GROUPS = {
 	// Turning it off in a channel also keeps joins and schedules from starting the checklists announced there or started
 	// by joining it, and the sweep from reminding of the steps of those announced there (`checklistsTurnedOff`).
 	checklists: ["checklist"],
+	// The folders are searched only for the approvals' materials, which are posted to the channel asked in. Turning it
+	// off in a channel also keeps the confirmation cards there from sending, and the sweep from gathering or reminding of
+	// the approvals asked there (`approvalsTurnedOff`).
+	approvals: ["approval", "document_folder"],
 	tasks: ["task"],
 	// Turning it off in a channel also stops the watches that post there (`patrolMailWatches`) and their digests.
 	mail: ["mail", "mail_watch"],

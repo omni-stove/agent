@@ -102,6 +102,8 @@ export const approvalWords = dictionary({
 				"承認者へのカードを送っている途中で止まり、送れたか分からない。届いていなければ、もう一度頼んで。",
 			noModal: "ここからは決める画面を開けない。",
 			modalFailed: (code: string) => `決める画面を開けなかった（${code}）。`,
+			turnedOff:
+				"このチャンネルでは社内承認が止められているので、送らなかった。管理者に使えるようにしてもらって。",
 		},
 	},
 	en: {
@@ -201,6 +203,8 @@ export const approvalWords = dictionary({
 			noModal: "The decision form cannot be opened from here.",
 			modalFailed: (code: string) =>
 				`Could not open the decision form (${code}).`,
+			turnedOff:
+				"Approvals are turned off in this channel, so it was not sent. Ask an admin to turn them on.",
 		},
 	},
 });

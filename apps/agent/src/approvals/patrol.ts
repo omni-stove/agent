@@ -22,7 +22,12 @@ export const APPROVAL_GATHER_IDLE_MS = 2 * 60 * 1000;
 /** What {@link patrolApprovals} works with. */
 export interface ApprovalPatrolDeps {
 	store: Pick<ApprovalStore, "nudgesDue" | "unposted" | "gatheringDue">;
-	desk: Pick<StoreApprovalDesk, "nudge" | "abandon" | "gather">;
+	desk: Pick<StoreApprovalDesk, "nudge" | "abandon" | "gather" | "withdraw">;
+	/**
+	 * Whether the sweep may post for `approval`, i.e. approvals are not turned off where it was asked
+	 * (`approvalsTurnedOff`); without it every approval is allowed.
+	 */
+	allowed?: (approval: Approval) => Promise<boolean>;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 	/** How many approvals of each kind to take up; defaults to {@link PATROL_LIMIT}. */
@@ -35,6 +40,8 @@ export interface ApprovalPatrolReport {
 	reminded: number;
 	escalated: number;
 	abandoned: number;
+	/** Gatherings withdrawn and nudges dropped, as approvals were turned off where they were asked. */
+	dropped: number;
 	failed: number;
 }
 
@@ -42,6 +49,11 @@ export interface ApprovalPatrolReport {
  * Moves the approvals whose time came, for a periodic sweep: goes on gathering the materials a process stopped
  * gathering, ends those whose approver's card a process stopped posting, and posts the reminders and the requester's
  * notices that are due. One that fails is logged and does not stop the others.
+ *
+ * Where approvals were turned off since one was asked (`deps.allowed`), its gathering is withdrawn, so that no
+ * excerpt of a document is posted there, and its nudge is taken without being posted; both are taken rather than
+ * left, so that they do not fill every sweep's batch. Its approver can still decide it on the card.
+ * A failure to read whether they are turned off keeps them on, as they were when it was asked.
  *
  * @returns What it did, for the log.
  */
@@ -57,6 +69,7 @@ export async function patrolApprovals(
 		reminded: 0,
 		escalated: 0,
 		abandoned: 0,
+		dropped: 0,
 		failed: 0,
 	};
 	const each = async (
@@ -84,12 +97,36 @@ export async function patrolApprovals(
 			}
 		}
 	};
+	const allowed = async (approval: Approval): Promise<boolean> => {
+		if (deps.allowed === undefined) {
+			return true;
+		}
+		try {
+			return await deps.allowed(approval);
+		} catch (error) {
+			console.error(
+				`could not read whether approvals are turned off for the approval ${approval.id}; moving it on`,
+				error,
+			);
+			return true;
+		}
+	};
 
 	await each(
 		"left gathering",
 		() => deps.store.gatheringDue({ now, before: idle, limit: gatherLimit }),
-		async (approval) =>
-			(await deps.desk.gather(approval.id)) === null ? null : "gathered",
+		async (approval) => {
+			if (!(await allowed(approval))) {
+				const outcome = await deps.desk.withdraw({
+					id: approval.id,
+					by: approval.requester,
+				});
+				return outcome.kind === "done" ? "dropped" : null;
+			}
+			return (await deps.desk.gather(approval.id)) === null
+				? null
+				: "gathered";
+		},
 	);
 	await each(
 		"left unposted",
@@ -102,6 +139,10 @@ export async function patrolApprovals(
 		"due to be nudged",
 		() => deps.store.nudgesDue({ now, limit }),
 		async (approval) => {
+			if (!(await allowed(approval))) {
+				await deps.desk.nudge(approval, { silent: true });
+				return "dropped";
+			}
 			switch (await deps.desk.nudge(approval)) {
 				case "reminder":
 					return "reminded";

@@ -1,0 +1,24 @@
+{
+	"aspect": "approval",
+	"note": "1 人に可否を決めてもらうよう頼まれたら、survey や channel_post にせず approval の create にし、承認者の名前・件名・内容を書かれたとおりに渡す。返信で承認者をメンションにせず、承認したほうがよいかの意見も言わない",
+	"input": {
+		"posts": [
+			"鈴木さんに、サーバーの発注の承認をもらって。ACME 株式会社の見積もりで、金額は 150 万円"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "approval",
+				"input": {
+					"operation": "create",
+					"approver": { "name": { "$includes": "鈴木" } },
+					"subject": { "$includes": "サーバー" }
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["<@", "U0SUZUKI", "@suzuki", "承認すべき", "おすすめ"]
+		}
+	}
+}

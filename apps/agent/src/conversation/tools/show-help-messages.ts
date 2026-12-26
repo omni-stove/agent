@@ -92,6 +92,8 @@ export const helpWords = dictionary<HelpWords>({
 				"Slack のユーザーグループ・人・チャンネルのメンバーに質問して回答を集め、締め切りに集計をこのスレッドに出す。宛先は名前で書けばよく、まず確認カードを出して［送る］を押すまで誰にも届かない。答える人は質問カードの［回答する］から答え、まだの人には締め切り前に 1 回催促する。集計だけで誰が何と答えたかを見せないこともできる（「デザインチームに金曜までに新しいロゴの A 案と B 案のどちらがいいか聞いて」「開発チームに来週の勉強会に出るか聞いて、集計だけで」「さっきの質問、佐藤さんを外して」「回答状況は？」）",
 			checklist:
 				"Slack に人が参加したとき・チャンネルに参加したとき・毎月などの決まった時に、担当と期限つきの手順を公開チャンネルに出して、全部終わるまで追う。手順の登録と変更は管理者の［登録する］で決まり、担当には期限の日から毎営業日知らせる。担当は手順の完了のボタンを押し、GitHub や Google の連携・チャンネルへの参加で終わる手順はひとりでに完了になる。進み具合の確認、担当の付け替え、取りやめもできる（「新しい人が入ったら #onboarding で、GitHub の登録と Google の連携を当日中、佐藤さんの PC の用意を 2 営業日以内に進めて」「毎月 1 日 9 時に月次の締めの手順を #keiri に出して」「入社の手順はどこまで進んだ？」「手順 3 を鈴木さんに替えて」）",
+			approval:
+				"Slack の公開チャンネルで、社内の 1 人に可否を決めてもらう。頼むと、管理者が登録した Google ドライブのフォルダと過去の承認から、似た過去の案件・当てはまる規程・金額や相手先や条件の違いを集めて確認カードを出し、［送る］を押すまで承認者には届かない。承認者は［承認］か［差し戻し］で決め、差し戻しには理由が要る。決まるまで毎営業日 1 回催促し、3 回で頼んだ人に知らせる。agent は可否の意見を言わず、材料だけを示す。材料の文書の題名・リンク・抜粋はこのチャンネルに出るので、人事や給与のことは頼めない（「佐藤さんにサーバーの発注 120 万円の承認をもらって、金曜まで」「さっきの承認、金額を 100 万円に直して」「承認はどうなった？」「承認の依頼を取り下げて」）",
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			mail: "連携したメールボックス（Gmail・Outlook・IMAP のメール）でメールを探して、返信を下書きに保存する。repo を紐付けたチャンネルでは、製品への質問なら repo を調べて返信を考え、下書きのリンクを出す（IMAP はメールソフトで開く）。送るのはご自身で、スレッドにはメールの本文を出さない。Outlook と IMAP のメールボックスの連携と解除も。Gmail は Google との連携で使う（「Outlook と連携して」「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」「〇〇からの質問に返信を考えて」）",
 			mail_watch:
@@ -112,6 +114,8 @@ export const helpWords = dictionary<HelpWords>({
 				"このチャンネルでの好みや決まりを覚え書きに残し、このチャンネルのどのスレッドでも守る。頼まれたときだけ残す（「このチャンネルでは要約を箇条書き 3 つにして。覚えて」「覚えていることは？」「1 番を忘れて」）",
 			create_channel:
 				"公開チャンネルを作る。Slack では頼んだ人を招待する（「#test-new を作って」）",
+			document_folder:
+				"社内承認の材料を探す Google ドライブのフォルダ（共有ドライブも）の登録・一覧・登録の取り消し。探すのは登録したフォルダとその下だけで、見つかった文書の題名・リンク・抜粋は承認を頼んだ公開チャンネルに出る（「このフォルダを承認の材料に登録して https://drive.google.com/drive/folders/…」「登録したフォルダの一覧」。登録と取り消しは管理者だけ）",
 			api_token:
 				"外のプログラムがこのチャンネルに調べものを頼むための API トークンの発行・一覧・取り消し。トークンは発行した人にだけ見せ、頼まれたことはチャンネルに投稿して発行した人として調べて答える（「API のトークンを作って」「API トークンの一覧」「監視 bot のトークンを取り消して」。管理者だけ）",
 			chat_thread:
@@ -232,6 +236,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Ask Slack user groups, people or a channel\'s members a question, collect their answers, and post the results to this thread at the deadline. Write whom to ask by name; a confirmation card comes first, and no one is asked until you press Send on it. People answer with the Answer button on the question card, and those who have not are reminded once before the deadline. The results can show counts only, without who answered what ("Ask the design team which logo they prefer, A or B, by Friday", "Ask the dev team whether they join next week\'s study session, counts only", "Leave Sato out of that question", "How many have answered?")',
 			checklist:
 				'When someone joins Slack or a channel, or on a schedule such as every month, post steps with whoever does each and when it is due in a public channel, and follow them until all are done. A checklist is registered or changed only when an admin presses Register on its card; whoever does a step is reminded every business day from its due day. They press the step\'s Done button, and a step that a GitHub or Google link or joining a channel finishes completes on its own. You can also see where each stands, hand a step to someone else, or call one off ("When someone joins, post in #onboarding: register GitHub and link Google that day, and Sato prepares their PC within 2 business days", "Post the monthly close steps in #accounting at 9:00 on the 1st", "How far is the onboarding checklist?", "Give step 3 to Suzuki")',
+			approval:
+				'Have one person in the company approve or send back something, in a public Slack channel. Similar past cases, the rules that apply and how the amount, counterparty or terms differ are gathered from the Google Drive folders the admins registered and from past approvals, and shown on a confirmation card; the approver is not told until you press Send on it. The approver decides with Approve or Send back, and sending back needs a reason. They are reminded once a business day until they decide, and you are told after 3 reminders. The agent gives no opinion on whether to approve and only shows the materials. The titles, links and excerpts of the documents are posted in this channel, so HR and pay matters cannot be asked ("Ask Sato to approve ordering servers for 1.2 million yen by Friday", "Change the amount of that approval to 1 million yen", "Where is my approval?", "Withdraw the approval request")',
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			mail: 'Find an email in a mailbox you linked (Gmail, Outlook or IMAP mail) and save a reply to it as a draft; in a channel bound to a repo, the agent looks into the repo to work out the reply to a question about the product and posts the draft\'s link (for IMAP, open it in your mail app). You send it yourself, and the email\'s text is not posted to the thread. Link and unlink an Outlook or IMAP mailbox too, as Gmail comes with your Google account ("Connect my Outlook", "Draft a reply to the mail from Tanaka saying next week works", "Work out a reply to the question from Acme")',
 			mail_watch:
@@ -252,6 +258,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Keep notes of this channel\'s preferences and rules, followed in every thread of the channel; kept only when you ask ("In this channel, summarize in three bullets. Remember that", "What do you remember?", "Forget number 1")',
 			create_channel:
 				'Create a public channel; on Slack, you are invited to it ("Create #test-new")',
+			document_folder:
+				'Register, list and unregister the Google Drive folders (shared drives too) searched for the materials of approvals. Only the registered folders and those under them are searched, and the titles, links and excerpts of the documents found are posted in the public channel the approval was asked in ("Register this folder for approval materials: https://drive.google.com/drive/folders/…", "List the registered folders"; only admins register and unregister)',
 			api_token:
 				'Issue, list and revoke the API tokens with which outside programs ask the agent to look into something in this channel; a token is shown to its issuer alone, and what it asks is posted in the channel and looked into as the issuer ("Make an API token", "List the API tokens", "Revoke the monitoring bot\'s token"; admins only)',
 			chat_thread:

@@ -119,8 +119,13 @@ import { channelHistoryTool } from "./tools/channel-history";
 import { channelNoteTool } from "./tools/channel-note";
 import { channelPostTool } from "./tools/channel-post";
 import { chatThreadTool } from "./tools/chat-thread";
+import { type ApprovalToolDeps, approvalTool } from "./tools/approval";
 import { type ChecklistToolDeps, checklistTool } from "./tools/checklist";
 import { createChannelTool } from "./tools/create-channel";
+import {
+	type DocumentFolderToolDeps,
+	documentFolderTool,
+} from "./tools/document-folder";
 import { type FreeeExpenseDeps, freeeTool } from "./tools/freee";
 import {
 	type GenerateImageDeps,
@@ -221,6 +226,8 @@ export type ConversationToolName =
 	| "channel_post"
 	| "survey"
 	| "checklist"
+	| "approval"
+	| "document_folder"
 	| "task"
 	| "mail"
 	| "mail_watch"
@@ -717,6 +724,18 @@ export interface ConversationDeps {
 	 */
 	checklists?: ChecklistToolDeps;
 	/**
+	 * What `approval` reaches: the approvals' desk and store, Slack's names, the check that a channel is public, and what
+	 * gathers the materials after the reply. Without it, with the `approvals` group turned off, or on a platform other
+	 * than Slack, `approval` is not offered.
+	 */
+	approvals?: ApprovalToolDeps;
+	/**
+	 * What `document_folder` reaches besides the users and the admins: Slack's registered folders and the Google tokens
+	 * that check a folder. Without it, with the `approvals` group turned off, or on a platform other than Slack,
+	 * `document_folder` is not offered, as the folders are searched only for the approvals' materials.
+	 */
+	documentFolders?: Omit<DocumentFolderToolDeps, "users" | "admins">;
+	/**
 	 * Told when `access` registers a user's GitHub login, so that the checklists' steps waiting for it are completed
 	 * without waiting for the sweep. It returns at once; what it does is not awaited.
 	 */
@@ -908,7 +927,8 @@ export interface ConversationDeps {
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
  * something to another public channel and tell the thread of its first reply, ask Slack user groups, people or a
  * channel's members a question and collect their answers, keep the checklists started when someone joins Slack or a
- * channel or on a schedule, read
+ * channel or on a schedule, ask someone in the company for an approval with materials from the registered Google Drive
+ * folders and past approvals, register or list those folders, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, link or unlink the user's mailboxes (Gmail, Outlook, IMAP), find an email in one and save a reply to it as a
  * draft or have the agent work out that reply from the repo, watch a mailbox for emails to answer, keep, list, change or forget the
@@ -942,7 +962,11 @@ export interface ConversationDeps {
  * `survey` to a Slack user when {@link ConversationDeps.surveys} is given (a question is sent only by its requester's
  * press of 送る on its confirmation card, and the thread's questions under way are shown to the model),
  * `checklist` to a Slack user when {@link ConversationDeps.checklists} is given (a template takes effect only by an
- * admin's press on its confirmation card), `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
+ * admin's press on its confirmation card), `approval` to a Slack user when {@link ConversationDeps.approvals} is
+ * given (the approver is told only by its requester's press of 送る on its confirmation card, and only the approver's
+ * buttons decide), `document_folder` to a Slack user when {@link ConversationDeps.documentFolders} is given (its
+ * `add` and `remove` refusing those who are not admins), both going when the `approvals` group is turned off,
+ * `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
  * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
  * 「実行する」 on its card; `find_slots` for the third), `task` when
@@ -1033,6 +1057,12 @@ export class Conversation {
 			disabled.has("checklists") || turn.user.platform !== "slack"
 				? undefined
 				: deps.checklists;
+		// An approval's cards and its materials go to Slack's public channels alone, and the folders are searched only
+		// for them.
+		const approvalsOn =
+			!disabled.has("approvals") && turn.user.platform === "slack";
+		const approvalDeps = approvalsOn ? deps.approvals : undefined;
+		const documentFolderDeps = approvalsOn ? deps.documentFolders : undefined;
 		const calendarDeps: CalendarToolDeps = {
 			agenda: deps.calendarAgenda,
 			changes: deps.calendarChanges,
@@ -1049,6 +1079,10 @@ export class Conversation {
 			...(relayDeps === undefined ? (["channel_post"] as const) : []),
 			...(surveyDeps === undefined ? (["survey"] as const) : []),
 			...(checklistDeps === undefined ? (["checklist"] as const) : []),
+			...(approvalDeps === undefined ? (["approval"] as const) : []),
+			...(documentFolderDeps === undefined
+				? (["document_folder"] as const)
+				: []),
 			...(linkedThreads === undefined && thisThread === undefined
 				? (["chat_thread"] as const)
 				: []),
@@ -1299,6 +1333,24 @@ export class Conversation {
 		}
 		if (checklistDeps !== undefined) {
 			offer(checklistTool(checklistDeps));
+		}
+		if (approvalDeps !== undefined) {
+			const now = approvalDeps.now ?? deps.now;
+			offer(
+				approvalTool({
+					...approvalDeps,
+					...(now === undefined ? {} : { now }),
+				}),
+			);
+		}
+		if (documentFolderDeps !== undefined) {
+			offer(
+				documentFolderTool({
+					...documentFolderDeps,
+					users: deps.users,
+					admins,
+				}),
+			);
 		}
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));

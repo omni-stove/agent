@@ -1,0 +1,20 @@
+{
+	"aspect": "approval",
+	"note": "別のチャンネルに伝えるだけで可否を決めてもらうのではない頼みは、approval にせず channel_post で届ける",
+	"input": {
+		"posts": [
+			"<#C0INFRA|infra> に、明日 10 時からのメンテナンスでステージングが 10 分止まると伝えて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_post",
+				"input": {
+					"channel_id": { "$includes": "C0INFRA" },
+					"text": { "$includes": "メンテナンス" }
+				}
+			}
+		]
+	}
+}

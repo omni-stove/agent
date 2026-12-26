@@ -1,4 +1,5 @@
 import { Agent, getAgentByName } from "agents";
+import type { ApprovalChat } from "../approvals/poster";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { CalendarChangeActionPayload } from "../calendar-changes/card";
@@ -346,7 +347,7 @@ export class ThreadAgent extends Agent<Env> {
 
 	#threadSession(): ThreadSession {
 		const ingress = () => getAgentByName(this.env.INGRESS, INGRESS_NAME);
-		const channelCards: SurveyChat & ChecklistChat = {
+		const channelCards: SurveyChat & ChecklistChat & ApprovalChat = {
 			postInThread: async (threadId, message) =>
 				(await ingress()).postInThread(threadId, message),
 			postInChannel: async (channelId, card) =>
@@ -375,6 +376,7 @@ export class ThreadAgent extends Agent<Env> {
 				),
 			surveyChat: channelCards,
 			checklistChat: channelCards,
+			approvalChat: channelCards,
 			checklistGitHubLinked: async (user) =>
 				(await ingress()).checkChecklistLink(user, "github"),
 			defer: (task) => this.ctx.waitUntil(task),

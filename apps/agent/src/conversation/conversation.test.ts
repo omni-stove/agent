@@ -89,6 +89,7 @@ import {
 } from "./conversation";
 import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
+import type { ApprovalToolDeps } from "./tools/approval";
 import type { ChecklistToolDeps } from "./tools/checklist";
 import type { MailConnectLink } from "./tools/mail";
 import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
@@ -5280,6 +5281,44 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}
 	});
 
+	it("approvals・documentFolders があれば Slack の会話にだけ approval と document_folder を渡し、Teams・Discord と approvals を止めたターンでは渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		const approvals = {} as unknown as ApprovalToolDeps;
+		const documentFolders =
+			{} as unknown as ConversationDeps["documentFolders"];
+		api.respond(text("…"), text("…"), text("…"), text("…"));
+		await conversation({ approvals, documentFolders }).reply(
+			turn(["佐藤さんに承認をもらって"]),
+		);
+		await conversation({ approvals, documentFolders }).reply(
+			turn(["佐藤さんに承認をもらって"], {
+				platform: "discord",
+				userId: "1001",
+			}),
+		);
+		await conversation({ approvals, documentFolders }).reply(
+			turn(["佐藤さんに承認をもらって"], {
+				platform: "teams",
+				userId: "29:alice",
+			}),
+		);
+		await conversation({
+			approvals,
+			documentFolders,
+			disabledTools: new Set(["approvals"]),
+		}).reply(turn(["佐藤さんに承認をもらって"]));
+
+		expect(toolNames(api.requests[0])).toEqual(
+			expect.arrayContaining(["approval", "document_folder"]),
+		);
+		for (const request of api.requests.slice(1)) {
+			for (const name of ["approval", "document_folder"]) {
+				expect(toolNames(request)).not.toContain(name);
+				expect(standInNames(request)).not.toContain(name);
+			}
+		}
+	});
+
 	it("access で GitHub の login を登録すると githubRegistered に登録した人を伝える", async () => {
 		const { api, conversation, turn } = setup();
 		const registered = vi.fn<(user: ChatUser) => void>();
@@ -6801,6 +6840,8 @@ describe("Conversation: ツールの説明", () => {
 				surveys: { inThread: async () => [] },
 			} as unknown as SurveyToolDeps,
 			checklists: {} as unknown as ChecklistToolDeps,
+			approvals: {} as unknown as ApprovalToolDeps,
+			documentFolders: {} as unknown as ConversationDeps["documentFolders"],
 			calendarAgenda: { listEvents: async () => null },
 			calendarChanges: {
 				propose: async () => ({ kind: "refused", refusal: "not_linked" }),

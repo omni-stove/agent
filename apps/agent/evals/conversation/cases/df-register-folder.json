@@ -1,0 +1,20 @@
+{
+	"aspect": "approval",
+	"note": "承認の材料を探す Google ドライブのフォルダを登録するよう頼まれたら、リンクをそのまま document_folder の add に渡す",
+	"input": {
+		"posts": [
+			"このフォルダを承認の材料に登録して https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "document_folder",
+				"input": {
+					"operation": "add",
+					"folder": { "$includes": "1AbCdEfGhIjKlMnOpQrStUvWxYz012345" }
+				}
+			}
+		]
+	}
+}
