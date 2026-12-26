@@ -209,7 +209,10 @@ export interface ChecklistToolDeps {
 	/** Posts the confirmation card in the thread. */
 	chat: Pick<ChecklistChat, "postInThread">;
 	/** Looks up names in Slack (`slackPeopleFor`). */
-	people: Pick<SlackPeople, "findPerson" | "findChannel" | "channelNamesById">;
+	people: Pick<
+		SlackPeople,
+		"findPerson" | "findChannelOnly" | "channelNamesById"
+	>;
 	/** Reads the display names the cards and the answers show. */
 	names: ChecklistNameReader;
 	admins: AdminCheck;
@@ -1093,7 +1096,7 @@ async function readChannel(
 	words: Words,
 ): Promise<string | null> {
 	const name = requireText(value, field, MAX_PERSON, words).replace(/^#/, "");
-	const lookup = await deps.people.findChannel({ name });
+	const lookup = await deps.people.findChannelOnly({ name });
 	switch (lookup.status) {
 		case "found":
 			return lookup.found.channelId;

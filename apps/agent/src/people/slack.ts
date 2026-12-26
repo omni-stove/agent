@@ -287,6 +287,28 @@ export class SlackPeople {
 	}
 
 	/**
+	 * Looks up a public channel that is not archived by its name, or a mention or ID, from the cached channel list,
+	 * without reading its members. For callers that need only which channel is meant.
+	 */
+	async findChannelOnly(
+		query: NameQuery,
+	): Promise<Lookup<SlackChannel, SlackChannel>> {
+		try {
+			const channels = await this.#channels();
+			return lookupOf(
+				rankByName(
+					queriesOf(query),
+					channels.channels.flatMap(channelEntry),
+					channelIdIn,
+				),
+				channels.truncated,
+			);
+		} catch (error) {
+			return unreadable(error);
+		}
+	}
+
+	/**
 	 * Reads the names of public channels by ID from the cached channel list, without reading their members.
 	 *
 	 * @returns For each of `channelIds` the list has, its name; one the list lacks (private, archived) is left out.
