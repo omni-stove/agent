@@ -23,7 +23,7 @@ import type { ChecklistTemplate, ChecklistTemplateRevision } from "./types";
 
 /** What the buttons of a checklist's cards reach. */
 export interface ChecklistActionDeps extends ChecklistDeps {
-	drafts: Pick<ChecklistDraftStore, "find" | "settle">;
+	drafts: Pick<ChecklistDraftStore, "find" | "claim" | "release" | "settle">;
 	admins: AdminCheck;
 	/** Reads the names a confirmation card shows when it is rewritten. */
 	names: ChecklistNameReader;
@@ -111,15 +111,22 @@ export async function handleChecklistAction(
 		await redrawDraft(event, deps, settled);
 		return true;
 	}
+	const claimed = await deps.drafts.claim({ id: draft.id, by: user.userId });
+	if (claimed === null) {
+		await tell(words.draftSettled);
+		return true;
+	}
 	let outcome: TemplateOutcome;
 	try {
 		outcome = await apply(deps, draft, user);
 	} catch (error) {
 		console.error(`could not apply the checklist draft ${draft.id}`, error);
+		await releaseDraft(deps, draft.id);
 		await tell(words.failed);
 		return true;
 	}
 	if (outcome.kind === "not_admin") {
+		await releaseDraft(deps, draft.id);
 		await tell(words.notAdmin);
 		return true;
 	}
@@ -144,6 +151,17 @@ export async function handleChecklistAction(
 	}
 	await redrawDraft(event, deps, settled);
 	return true;
+}
+
+async function releaseDraft(
+	deps: ChecklistActionDeps,
+	id: number,
+): Promise<void> {
+	try {
+		await deps.drafts.release(id);
+	} catch (error) {
+		console.error(`could not release the checklist draft ${id}`, error);
+	}
 }
 
 /** Registers the template `draft` holds, or applies its change over the version it was drafted from. */

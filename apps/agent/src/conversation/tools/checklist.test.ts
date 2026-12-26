@@ -138,6 +138,7 @@ beforeEach(() => {
 				people.get(query.name) ?? notFound(),
 			findChannel: async (query: NameQuery) =>
 				channels.get(query.name) ?? notFound(),
+			channelNamesById: async () => new Map<string, string>(),
 		},
 		names,
 		admins,

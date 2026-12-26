@@ -10,11 +10,12 @@ export type ChecklistTemplateContent = Omit<
 >;
 
 /**
- * `pending`: waits for the confirmation card's button. `applied`: the template was registered or changed.
+ * `pending`: waits for the confirmation card's button. `applying`: a button was pressed and is being applied. `applied`: the template was registered or changed.
  * `discarded`: an admin pressed やめる. `failed`: it could no longer be applied, for `failure`.
  */
 export type ChecklistDraftStatus =
 	| "pending"
+	| "applying"
 	| "applied"
 	| "discarded"
 	| "failed";
@@ -53,9 +54,18 @@ export interface ChecklistDraftStore {
 	/** Returns the draft `id`, or `null`. */
 	find(id: number): Promise<ChecklistDraft | null>;
 	/**
-	 * Ends the pending draft `id` as `status`, by `by`, in the statement that checks it is pending.
+	 * Takes the pending draft `id` for `by` to apply, so that of several presses of its buttons only one applies it.
 	 *
 	 * @returns The draft as it now is, or `null` when it is not recorded or not pending.
+	 */
+	claim(input: { id: number; by: string }): Promise<ChecklistDraft | null>;
+	/** Gives the draft `id` that is being applied back to `pending`, so that its button can be pressed again. */
+	release(id: number): Promise<void>;
+	/**
+	 * Ends the pending draft `id`, or the one being applied, as `status`, by `by`, in the statement that checks it is so;
+	 * a discard ends only a pending one.
+	 *
+	 * @returns The draft as it now is, or `null` when it is not recorded or not in such a state.
 	 */
 	settle(input: {
 		id: number;
@@ -136,6 +146,31 @@ export class D1ChecklistDraftStore implements ChecklistDraftStore {
 		return row === null ? null : draftOf(row);
 	}
 
+	async claim(input: {
+		id: number;
+		by: string;
+	}): Promise<ChecklistDraft | null> {
+		const row = await this.#db
+			.prepare(
+				`UPDATE checklist_template_drafts SET status = 'applying', settled_by = ?, updated_at = ?
+				WHERE id = ? AND status = 'pending'
+				RETURNING ${DRAFT_COLUMNS}`,
+			)
+			.bind(input.by, this.#now(), input.id)
+			.first<DraftRow>();
+		return row === null ? null : draftOf(row);
+	}
+
+	async release(id: number): Promise<void> {
+		await this.#db
+			.prepare(
+				`UPDATE checklist_template_drafts SET status = 'pending', settled_by = NULL, updated_at = ?
+				WHERE id = ? AND status = 'applying'`,
+			)
+			.bind(this.#now(), id)
+			.run();
+	}
+
 	async settle(input: {
 		id: number;
 		by: string;
@@ -147,7 +182,7 @@ export class D1ChecklistDraftStore implements ChecklistDraftStore {
 			.prepare(
 				`UPDATE checklist_template_drafts SET status = ?, settled_by = ?, result_template_id = ?, failure = ?,
 					updated_at = ?
-				WHERE id = ? AND status = 'pending'
+				WHERE id = ? AND (status = 'pending' OR (status = 'applying' AND ? <> 'discarded'))
 				RETURNING ${DRAFT_COLUMNS}`,
 			)
 			.bind(
@@ -157,6 +192,7 @@ export class D1ChecklistDraftStore implements ChecklistDraftStore {
 				input.status === "failed" ? (input.failure ?? "") : null,
 				this.#now(),
 				input.id,
+				input.status,
 			)
 			.first<DraftRow>();
 		return row === null ? null : draftOf(row);

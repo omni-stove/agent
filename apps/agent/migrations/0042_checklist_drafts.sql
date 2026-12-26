@@ -16,7 +16,7 @@ CREATE INDEX checklist_templates_trigger ON checklist_templates (platform, trigg
 -- A template, or a change of one, an admin asked for in a thread and that takes effect only once an admin presses the
 -- confirmation card's button.
 --
--- status moves pending → applied (the template was registered or changed), discarded (the card's やめる) or failed
+-- status moves pending → applying (a button was pressed and is being applied; only one press gets there) → applied (the template was registered or changed), discarded (the card's やめる) or failed
 -- (it could no longer be applied, e.g. the name was taken or the template changed meanwhile).
 CREATE TABLE checklist_template_drafts (
 	id INTEGER PRIMARY KEY,
@@ -31,7 +31,7 @@ CREATE TABLE checklist_template_drafts (
 	requested_by TEXT NOT NULL CHECK (requested_by <> ''),
 	-- The Chat SDK thread the card is posted in.
 	thread_id TEXT NOT NULL CHECK (thread_id <> ''),
-	status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'discarded', 'failed')),
+	status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applying', 'applied', 'discarded', 'failed')),
 	-- Who pressed the button that ended it, and the template it registered or changed.
 	settled_by TEXT CHECK (settled_by <> ''),
 	result_template_id INTEGER REFERENCES checklist_templates (id),
