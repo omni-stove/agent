@@ -1,11 +1,12 @@
-import type {
-	ApplicablePolicy,
-	ApprovalCondition,
-	ApprovalDifference,
-	ApprovalFinding,
-	ApprovalMaterials,
-	ApprovalSource,
-	SimilarCase,
+import {
+	APPROVAL_DIFFERENCE_ASPECTS,
+	type ApplicablePolicy,
+	type ApprovalCondition,
+	type ApprovalDifference,
+	type ApprovalFinding,
+	type ApprovalMaterials,
+	type ApprovalSource,
+	type SimilarCase,
 } from "./types";
 
 /**
@@ -118,9 +119,21 @@ function policy(value: unknown): ApplicablePolicy | null {
 
 function difference(value: unknown): ApprovalDifference | null {
 	const fields = record(value);
-	const summary = text(fields?.summary);
+	const aspect = APPROVAL_DIFFERENCE_ASPECTS.find(
+		(each) => each === fields?.aspect,
+	);
+	const current = text(fields?.current);
+	const other = text(fields?.other);
 	const read = source(fields?.source);
-	return summary === null || read === null ? null : { summary, source: read };
+	if (
+		aspect === undefined ||
+		current === null ||
+		other === null ||
+		read === null
+	) {
+		return null;
+	}
+	return { aspect, current, other, source: read };
 }
 
 function source(value: unknown): ApprovalSource | null {
