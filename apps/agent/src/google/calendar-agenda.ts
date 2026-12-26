@@ -63,6 +63,11 @@ export interface AgendaCalendar {
 interface AgendaEventBase {
 	/** Calendar's event id; one per occurrence of a recurring event. */
 	id: string;
+	/**
+	 * The id of the recurring event the occurrence is of, which {@link GoogleCalendarAgenda.listOccurrences} takes;
+	 * absent for an event that does not repeat.
+	 */
+	recurringEventId?: string;
 	/** The id of the calendar the event was read from, which, with `id`, names it to change it. */
 	calendarId: string;
 	/** The name of that calendar, as {@link AgendaCalendar.name}. */
@@ -155,6 +160,7 @@ interface EventsListResponse {
 	timeZone?: string;
 	items?: {
 		id?: string;
+		recurringEventId?: string;
 		status?: string;
 		summary?: string;
 		location?: string;
@@ -301,6 +307,103 @@ export class GoogleCalendarAgenda {
 	}
 
 	/**
+	 * Returns the occurrences of one recurring event that overlap `[from, to)`, with Calendar's `events.instances`,
+	 * cancelled ones left out, in ascending order of start. Only that event's occurrences are read, so another
+	 * meeting that merely has a similar title is never among them.
+	 *
+	 * @param series The calendar the event is on (as an {@link AgendaEvent} of {@link listEvents} names it, whose
+	 *   name and access role the occurrences are given) and the id of the recurring event.
+	 * @param range Unix epoch milliseconds, `from` < `to`.
+	 * @param limit The most occurrences to return, at least 1; the latest ones are kept.
+	 * @returns `null` when `user` has not linked a Google account, or the link lacks a scope that reads events;
+	 *   `"missing"` when the calendar or the recurring event is gone or no longer shared with the user.
+	 * @throws {RangeError} When the range is not finite times with `from` before `to`, `limit` is not a positive
+	 *   integer, or an id is empty.
+	 * @throws {GoogleCalendarAgendaError} As for {@link listEvents}.
+	 */
+	async listOccurrences(
+		user: ChatUser,
+		series: {
+			calendarId: string;
+			calendarName: string;
+			calendarAccessRole: CalendarAccessRole;
+			recurringEventId: string;
+		},
+		range: { from: number; to: number },
+		limit: number,
+	): Promise<
+		{ events: AgendaEvent[]; truncated: boolean } | "missing" | null
+	> {
+		if (
+			!Number.isFinite(range.from) ||
+			!Number.isFinite(range.to) ||
+			range.from >= range.to
+		) {
+			throw new RangeError(
+				`not a range of occurrences: ${range.from} – ${range.to}`,
+			);
+		}
+		if (!Number.isInteger(limit) || limit < 1) {
+			throw new RangeError(`not a number of occurrences: ${limit}`);
+		}
+		if (series.recurringEventId === "") {
+			throw new RangeError("the recurring event id is empty");
+		}
+		const base = calendarEventsUrl(series.calendarId);
+		const link = await this.#link(user);
+		if (link === null) {
+			return null;
+		}
+		const calendar: AgendaCalendar = {
+			id: series.calendarId,
+			name: series.calendarName,
+			accessRole: series.calendarAccessRole,
+		};
+		const read: Keyed[] = [];
+		let pageToken: string | undefined;
+		for (let page = 0; page < MAX_PAGES; page++) {
+			const url = new URL(
+				`${base}/${encodeURIComponent(series.recurringEventId)}/instances`,
+			);
+			url.searchParams.set("timeMin", new Date(range.from).toISOString());
+			url.searchParams.set("timeMax", new Date(range.to).toISOString());
+			url.searchParams.set("maxResults", String(MAX_PAGE_SIZE));
+			if (pageToken !== undefined) {
+				url.searchParams.set("pageToken", pageToken);
+			}
+			const answer = await this.#get(
+				link.token,
+				"events.instances",
+				url.toString(),
+			);
+			if (answer === "insufficientScope") {
+				return null;
+			}
+			if (answer === "forbiddenOrMissing") {
+				return "missing";
+			}
+			for (const item of answer.items ?? []) {
+				const event = readEvent(item, calendar, answer.timeZone);
+				if (event !== null) {
+					read.push(event);
+				}
+			}
+			pageToken = answer.nextPageToken || undefined;
+			if (pageToken === undefined) {
+				break;
+			}
+		}
+		// Google documents no order for instances; a stable sort keeps its order among those that start together.
+		const sorted = read
+			.sort((a, b) => a.key - b.key)
+			.map((each) => each.event);
+		return {
+			events: sorted.slice(-limit),
+			truncated: sorted.length > limit || pageToken !== undefined,
+		};
+	}
+
+	/**
 	 * Returns `user`'s access token and whether the link may read the calendar list, or `null` when they have not
 	 * linked or the link lacks the scope that reads events.
 	 */
@@ -420,14 +523,26 @@ export class GoogleCalendarAgenda {
 		if (options.pageToken !== undefined) {
 			url.searchParams.set("pageToken", options.pageToken);
 		}
+		return this.#get(token, "events.list", url.toString());
+	}
+
+	/**
+	 * Calls `method` (`events.list` or `events.instances`, which answer alike) at `url`, and returns its answer, or
+	 * how Google refused it when the token lacks the scope or the calendar or event cannot be reached.
+	 */
+	async #get(
+		token: string,
+		method: string,
+		url: string,
+	): Promise<EventsListResponse | "insufficientScope" | "forbiddenOrMissing"> {
 		let response: Response;
 		try {
-			response = await this.#fetch(url.toString(), {
+			response = await this.#fetch(url, {
 				headers: { Authorization: `Bearer ${token}` },
 			});
 		} catch (error) {
 			throw new GoogleCalendarAgendaError(
-				"Google Calendar API events.list could not be called",
+				`Google Calendar API ${method} could not be called`,
 				{ cause: error },
 			);
 		}
@@ -438,7 +553,7 @@ export class GoogleCalendarAgenda {
 				return failure;
 			}
 			throw new GoogleCalendarAgendaError(
-				`Google Calendar API events.list failed: ${response.status} ${reason ?? failure}`,
+				`Google Calendar API ${method} failed: ${response.status} ${reason ?? failure}`,
 			);
 		}
 		let body: EventsListResponse | null;
@@ -446,7 +561,7 @@ export class GoogleCalendarAgenda {
 			body = (await response.json()) as EventsListResponse | null;
 		} catch (error) {
 			throw new GoogleCalendarAgendaError(
-				"Google Calendar API events.list answered without JSON",
+				`Google Calendar API ${method} answered without JSON`,
 				{ cause: error },
 			);
 		}
@@ -456,7 +571,7 @@ export class GoogleCalendarAgenda {
 			(body.items !== undefined && !Array.isArray(body.items))
 		) {
 			throw new GoogleCalendarAgendaError(
-				"Google Calendar API events.list answered without a list of events",
+				`Google Calendar API ${method} answered without a list of events`,
 			);
 		}
 		return body;
@@ -587,7 +702,11 @@ function readEvent(
 		organizerSelf,
 		attendeeCount: attendees.length,
 	};
-	const me = attendees.find((attendee) => attendee?.self === true);
+	const recurringEventId = nonBlank(item.recurringEventId);
+	if (recurringEventId !== undefined) {
+		base.recurringEventId = recurringEventId;
+	}
+	const me =attendees.find((attendee) => attendee?.self === true);
 	const response = me?.responseStatus;
 	if (!organizerSelf && isAttendeeResponse(response)) {
 		base.myResponse = response;
