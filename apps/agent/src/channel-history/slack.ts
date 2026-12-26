@@ -319,11 +319,9 @@ export class SlackChannelHistory implements ChannelHistoryReader {
 		session: ReadSession,
 	): Promise<ChannelRead> {
 		const words = this.#words();
-		const { channel } = await this.#call<SlackPage & { channel?: SlackChannel }>(
-			"conversations.info",
-			{ channel: channelId },
-			session,
-		);
+		const { channel } = await this.#call<
+			SlackPage & { channel?: SlackChannel }
+		>("conversations.info", { channel: channelId }, session);
 		if (channel === undefined) {
 			throw new SlackCallError("not_found", words.notFound);
 		}
@@ -416,8 +414,7 @@ export class SlackChannelHistory implements ChannelHistoryReader {
 			truncated = true;
 			const first = during[during.length - MAX_CHANNEL_POSTS];
 			posts = posts.filter(
-				(post) =>
-					post.period !== "during" || compareTs(post.id, first.id) >= 0,
+				(post) => post.period !== "during" || compareTs(post.id, first.id) >= 0,
 			);
 		}
 		return {
@@ -497,10 +494,7 @@ export class SlackChannelHistory implements ChannelHistoryReader {
 				session,
 			));
 		} catch (error) {
-			if (
-				!(error instanceof SlackCallError) ||
-				error.kind === "rate_limited"
-			) {
+			if (!(error instanceof SlackCallError) || error.kind === "rate_limited") {
 				throw error;
 			}
 			console.warn(`Slack users.info failed for the asker: ${error.reason}`);
@@ -668,9 +662,7 @@ export function slackChannelHistoryFor(
 	locale: LocaleSource,
 ): SlackChannelHistory | null {
 	const botToken = env.SLACK_BOT_TOKEN?.trim() ?? "";
-	return botToken === ""
-		? null
-		: new SlackChannelHistory({ botToken, locale });
+	return botToken === "" ? null : new SlackChannelHistory({ botToken, locale });
 }
 
 function slackError(
@@ -697,8 +689,7 @@ function toPost(
 ): ChannelPost {
 	const ts = message.ts as string;
 	const threadTs =
-		parentTs ??
-		(isThreadStart(message) ? ts : nonEmpty(message.thread_ts));
+		parentTs ?? (isThreadStart(message) ? ts : nonEmpty(message.thread_ts));
 	const base = `https://slack.com/archives/${encodeURIComponent(channelId)}/p${ts.replace(".", "")}`;
 	const userId = nonEmpty(message.user);
 	return {

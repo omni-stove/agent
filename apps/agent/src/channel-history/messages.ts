@@ -19,7 +19,8 @@ export const channelHistoryWords = dictionary({
 			"この名前の公開チャンネルが見つかりません。チャンネル名を確かめてください",
 		privateChannel:
 			"非公開チャンネルは読みません。公開チャンネルだけを読めます",
-		directMessage: "DM やグループ DM は読みません。公開チャンネルだけを読めます",
+		directMessage:
+			"DM やグループ DM は読みません。公開チャンネルだけを読めます",
 		externalChannel:
 			"社外と共有しているチャンネルは読みません。社内だけの公開チャンネルを読めます",
 		notChannel: "公開チャンネルではないため読みません",
@@ -43,10 +44,8 @@ export const channelHistoryWords = dictionary({
 		tooLong: (days: number) =>
 			`Up to ${days} days can be read at once. Split the period`,
 		backwards: "The period ends before it starts",
-		notFound:
-			"No public channel goes by this name. Check the channel's name",
-		privateChannel:
-			"Private channels aren't read. Only public channels can be",
+		notFound: "No public channel goes by this name. Check the channel's name",
+		privateChannel: "Private channels aren't read. Only public channels can be",
 		directMessage:
 			"Direct and group messages aren't read. Only public channels can be",
 		externalChannel:

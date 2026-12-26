@@ -396,14 +396,10 @@ describe("SlackChannelHistory: 呼び出し回数の上限", () => {
 		});
 		const sleeps: number[] = [];
 
-		const history = await reader(fetcher, sleeps).read(
-			request(["C0ONE00001"]),
-		);
+		const history = await reader(fetcher, sleeps).read(request(["C0ONE00001"]));
 
 		expect(sleeps).toEqual([2000]);
-		expect(history.channels[0].posts.map((post) => post.text)).toEqual([
-			"one",
-		]);
+		expect(history.channels[0].posts.map((post) => post.text)).toEqual(["one"]);
 	});
 
 	it("待ちきれなければ、そこまでに読んだチャンネルと読めなかったチャンネルを返す", async () => {

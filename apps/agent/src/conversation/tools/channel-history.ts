@@ -379,9 +379,7 @@ function shownUnanswered(
 	const found = unansweredMentions(history, userId);
 	const kept = new Set(
 		[...found]
-			.sort(
-				(a, b) => Date.parse(b.post.postedAt) - Date.parse(a.post.postedAt),
-			)
+			.sort((a, b) => Date.parse(b.post.postedAt) - Date.parse(a.post.postedAt))
 			.slice(0, MAX_SHOWN_UNANSWERED),
 	);
 	return {
