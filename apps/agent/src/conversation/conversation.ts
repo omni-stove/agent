@@ -7,6 +7,7 @@ import { bookingUpdatePosts } from "../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import type { CalendarChangeDesk } from "../calendar-changes/desk";
+import type { ChannelHistoryReader } from "../channel-history/types";
 import type { ChannelNote, ChannelNoteStore } from "../channel-notes/store";
 import type { ChannelCreator } from "../channels/create";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
@@ -114,6 +115,7 @@ import {
 	hasCalendarOperations,
 } from "./tools/calendar";
 import { channelBindingTool } from "./tools/channel-binding";
+import { channelHistoryTool } from "./tools/channel-history";
 import { channelNoteTool } from "./tools/channel-note";
 import { channelPostTool } from "./tools/channel-post";
 import { chatThreadTool } from "./tools/chat-thread";
@@ -209,6 +211,7 @@ export type ConversationToolName =
 	| "search_restaurants"
 	| "chat_thread"
 	| "search_messages"
+	| "channel_history"
 	| "web_search"
 	| "generate_image"
 	| "image_template"
@@ -671,6 +674,11 @@ export interface ConversationDeps {
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/**
+	 * Reads Slack's public channels over a period for `channel_history`. Without it, or when the turn's user is not on
+	 * Slack, the tool is not offered.
+	 */
+	channelHistory?: ChannelHistoryReader;
+	/**
 	 * Reads the turn's own thread for `chat_thread`'s `read_this`, by platform (`threadHistoryFor`): the posts of a
 	 * Slack or Discord thread, or the transcript of the meeting of a Teams meeting chat. The operation is offered
 	 * only on a platform that has one.
@@ -910,7 +918,8 @@ export interface ConversationDeps {
  * `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `chat_thread` with `read_this` on a platform
  * {@link ConversationDeps.threadHistory} reads and with `read_linked` to a Slack user when
- * {@link ConversationDeps.slackThreads} is given, `reminder` when {@link ConversationDeps.notices} is given (its
+ * {@link ConversationDeps.slackThreads} is given, `channel_history` to a Slack user when
+ * {@link ConversationDeps.channelHistory} is given (the turn's channel read when the model names none), `reminder` when {@link ConversationDeps.notices} is given (its
  * `cancel` refusing all but who set it and the admins), `channel_post` when {@link ConversationDeps.relays} is given,
  * `survey` to a Slack user when {@link ConversationDeps.surveys} is given (a question is sent only by its requester's
  * press of 送る on its confirmation card, and the thread's questions under way are shown to the model),
@@ -1020,6 +1029,9 @@ export class Conversation {
 				: []),
 			...(searcherFor(deps, turn.user.platform) === null
 				? (["search_messages"] as const)
+				: []),
+			...(deps.channelHistory === undefined || turn.user.platform !== "slack"
+				? (["channel_history"] as const)
 				: []),
 			...(hasCalendarOperations(calendarDeps) ? [] : (["calendar"] as const)),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
@@ -1307,6 +1319,17 @@ export class Conversation {
 					}),
 				);
 			}
+		}
+		if (deps.channelHistory !== undefined) {
+			offer(
+				channelHistoryTool({
+					reader: deps.channelHistory,
+					...(turn.channel.platform === "slack"
+						? { channel: turn.channel.channelId }
+						: {}),
+					now: deps.now,
+				}),
+			);
 		}
 		const usage = new Map<string, ModelTokens>();
 		const xSearch = deps.xSearch ?? undefined;

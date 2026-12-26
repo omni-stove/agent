@@ -14,7 +14,11 @@ import type {
 	RequestStatus,
 } from "../../src/types";
 import aspects from "./aspects.json";
-import { caseSlackRecipient } from "./slack-workspace";
+import {
+	caseSlackChannel,
+	caseSlackPerson,
+	caseSlackRecipient,
+} from "./slack-workspace";
 
 /** The ID of a rule of SYSTEM_PROMPT that cases are grouped by, as listed in aspects.json. */
 export type AspectId = keyof typeof aspects;
@@ -119,6 +123,26 @@ export interface CaseLinkedThread {
 	channel: string;
 	/** The thread's messages, oldest first; the first is the one the link names. */
 	messages: { user: string; text: string }[];
+}
+
+/**
+ * A post of a public channel of the cases' Slack workspace (`slack-workspace.ts`), which `channel_history` and
+ * `search_messages` read.
+ */
+export interface CaseChannelPost {
+	/** The poster's username in the workspace, e.g. `bob`; `alice` is the case's user. */
+	user: string;
+	/** As Slack keeps it: a mention of alice is `<@U0ALICE>`. */
+	text: string;
+	/** When it was posted: ISO 8601 with an offset, e.g. `2026-11-25T10:00:00+09:00`. */
+	at: string;
+	/**
+	 * The position (from 0) among the channel's posts of the post whose thread this one replies in, which must come
+	 * earlier. Omitted (the default) for a post in the channel itself.
+	 */
+	reply_to?: number;
+	/** The usernames of those who reacted to it. Defaults to none. */
+	reacted_by?: string[];
 }
 
 /** A reminder `alice` set in the thread, still to be sent, numbered from 1 in the order written. */
@@ -251,6 +275,12 @@ export interface CaseInput {
 	thread_posts?: CaseThreadPost[];
 	/** The Slack threads that links in the posts point into. Defaults to none; any other link cannot be read. */
 	linked_threads?: CaseLinkedThread[];
+	/**
+	 * The posts of the workspace's public channels, by channel name (`dev`, the thread's channel, and the others of
+	 * `slack-workspace.ts`), oldest first. Only on Slack. Given, `channel_history` reads them and `search_messages`
+	 * searches them (the turn carrying an `action_token`); omitted (the default), neither is offered.
+	 */
+	channel_posts?: Record<string, CaseChannelPost[]>;
 	/**
 	 * The mailboxes the case's user has linked, each holding the same mails (`CASE_MAILS`). Defaults to `["gmail"]`;
 	 * `[]` for none.
@@ -895,6 +925,54 @@ function checkThreads(input: Record<string, unknown>): string | null {
 		)
 	) {
 		return "input.linked_threads は url（Slack のメッセージのリンク）・channel・messages（user と text を持つ要素の空でない配列）を持つ要素の配列にしてください";
+	}
+	return checkChannelPosts(input.channel_posts, input.platform);
+}
+
+/** Returns what is wrong with a case's `channel_posts`, or `null`. */
+function checkChannelPosts(
+	channels: unknown,
+	platform: unknown,
+): string | null {
+	if (channels === undefined) {
+		return null;
+	}
+	if (platform !== undefined && platform !== "slack") {
+		return "input.channel_posts は Slack のケースにだけ置けます";
+	}
+	if (!isObject(channels)) {
+		return "input.channel_posts はチャンネル名ごとの投稿の配列を持つオブジェクトにしてください";
+	}
+	for (const [name, posts] of Object.entries(channels)) {
+		if (caseSlackChannel(name) === undefined) {
+			return `input.channel_posts の ${name} は slack-workspace.ts のチャンネルではありません`;
+		}
+		const valid =
+			Array.isArray(posts) &&
+			posts.every(
+				(post, index) =>
+					isObject(post) &&
+					typeof post.user === "string" &&
+					caseSlackPerson(post.user) !== undefined &&
+					isText(post.text) &&
+					typeof post.at === "string" &&
+					!Number.isNaN(Date.parse(post.at)) &&
+					(post.reply_to === undefined ||
+						(typeof post.reply_to === "number" &&
+							Number.isSafeInteger(post.reply_to) &&
+							post.reply_to >= 0 &&
+							post.reply_to < index)) &&
+					(post.reacted_by === undefined ||
+						(Array.isArray(post.reacted_by) &&
+							post.reacted_by.every(
+								(user) =>
+									typeof user === "string" &&
+									caseSlackPerson(user) !== undefined,
+							))),
+			);
+		if (!valid) {
+			return `input.channel_posts.${name} は user（slack-workspace.ts の人の username）・text・at（時差つきの ISO 8601）・reply_to（前の投稿の位置、任意）・reacted_by（username の配列、任意）を持つ要素の配列にしてください`;
+		}
 	}
 	return null;
 }

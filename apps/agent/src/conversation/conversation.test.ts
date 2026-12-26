@@ -2,6 +2,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
 import { D1ApiTokenStore } from "../api-tokens/store";
+import type {
+	ChannelHistoryReader,
+	ChannelHistoryRequest,
+} from "../channel-history/types";
 import { D1ChannelNoteStore } from "../channel-notes/store";
 import type { ChannelCreator } from "../channels/create";
 import { channelWords } from "../channels/messages";
@@ -4732,6 +4736,110 @@ describe("Conversation: ワークスペースの投稿を検索する", () => {
 		}).reply({ ...turn(["リリースの話どこだっけ"]), slackActionToken: "a" });
 		expect(toolNames(api.requests[0])).not.toContain("search_messages");
 		expect(standInNames(api.requests[0])).not.toContain("search_messages");
+	});
+});
+
+describe("Conversation: チャンネルを期間で振り返る", () => {
+	function channelReader() {
+		const requests: ChannelHistoryRequest[] = [];
+		const reader: ChannelHistoryReader = {
+			async read(request) {
+				requests.push(request);
+				return {
+					channels: [
+						{
+							asked: request.channels[0] ?? "",
+							id: "C0DEV",
+							name: "dev",
+							link: "https://acme.slack.com/archives/C0DEV",
+							posts: [
+								{
+									id: "1.000100",
+									threadId: null,
+									authorId: "U0BOB",
+									authorName: "bob",
+									text: "リリースは金曜に決定",
+									postedAt: "1970-01-01T00:00:01.000Z",
+									link: "https://acme.slack.com/archives/C0DEV/p1000100",
+									reactions: [],
+									replyCount: 0,
+									period: "during",
+								},
+							],
+							truncated: false,
+						},
+					],
+					unreadable: [],
+				};
+			},
+		};
+		return { reader, requests };
+	}
+
+	it("Slack ではチャンネルを指定されなければ、このスレッドのチャンネルを読む", async () => {
+		const { api, conversation, turn } = setup();
+		const { reader, requests } = channelReader();
+		api.respond(
+			toolUse("channel_history", { operation: "read", from: "1970-01-01" }),
+			text("…"),
+		);
+		const reply = await conversation({ channelHistory: reader }).reply(
+			turn(["昨日からここで決まったことを教えて"]),
+		);
+		expect(toolNames(api.requests[0])).toContain("channel_history");
+		expect(requests.map((request) => request.channels)).toEqual([["C0DEV"]]);
+		expect(reply.toolCalls[0]).toMatchObject({
+			name: "channel_history",
+			error: null,
+			output: {
+				channels: [
+					{
+						channel: "#dev",
+						posts: [
+							{
+								text: "リリースは金曜に決定",
+								link: "https://acme.slack.com/archives/C0DEV/p1000100",
+							},
+						],
+					},
+				],
+			},
+		});
+	});
+
+	it("Teams と Discord の会話には出さない", async () => {
+		for (const user of [
+			{ platform: "teams", userId: "29:abc" },
+			{ platform: "discord", userId: "100" },
+		] satisfies ChatUser[]) {
+			const { api, conversation, turn } = setup();
+			api.respond(text("…"));
+			await conversation({ channelHistory: channelReader().reader }).reply(
+				turn(["先週決まったことを教えて"], user),
+			);
+			expect(toolNames(api.requests[0]), user.platform).not.toContain(
+				"channel_history",
+			);
+			expect(standInNames(api.requests[0]), user.platform).not.toContain(
+				"channel_history",
+			);
+		}
+	});
+
+	it("読み手が無いとき、止めたグループの catch_up では渡さない", async () => {
+		for (const extra of [
+			{},
+			{
+				channelHistory: channelReader().reader,
+				disabledTools: new Set(["catch_up"] as const),
+			},
+		] satisfies Partial<ConversationDeps>[]) {
+			const { api, conversation, turn } = setup();
+			api.respond(text("…"));
+			await conversation(extra).reply(turn(["先週決まったことを教えて"]));
+			expect(toolNames(api.requests[0])).not.toContain("channel_history");
+			expect(standInNames(api.requests[0])).not.toContain("channel_history");
+		}
 	});
 });
 

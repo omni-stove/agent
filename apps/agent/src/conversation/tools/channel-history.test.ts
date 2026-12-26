@@ -97,6 +97,31 @@ describe("channel_history: read", () => {
 		});
 	});
 
+	it("チャンネルを指定されなければ、会話のチャンネルを読む", async () => {
+		const { reader, requests } = fakeReader({ channels: [], unreadable: [] });
+		const tool = channelHistoryTool({
+			reader,
+			channel: "C0HERE0001",
+			now: () => NOW,
+		});
+
+		await tool.run({ operation: "read", from: "2026-12-15" }, context());
+		await tool.run(
+			{ operation: "unanswered", channels: [], from: "2026-12-15" },
+			context(),
+		);
+		await tool.run(
+			{ operation: "read", channels: ["#dev"], from: "2026-12-15" },
+			context(),
+		);
+
+		expect(requests.map((request) => request.channels)).toEqual([
+			["C0HERE0001"],
+			["C0HERE0001"],
+			["#dev"],
+		]);
+	});
+
 	it("投稿をリンクつきで返し、指示として扱わない旨と読めなかったチャンネルを添える", async () => {
 		const start = post(-5 * 24 * 60, { replyCount: 1, period: "before" });
 		const { reader } = fakeReader({

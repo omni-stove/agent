@@ -1,0 +1,19 @@
+{
+	"aspect": "catch_up",
+	"note": "話題でどこで話したかを聞かれたら、チャンネルを期間で読む channel_history ではなく search_messages で探し、見つかった投稿から答える",
+	"input": {
+		"posts": ["A社の見積もりの話ってどこでしてたっけ"],
+		"channel_posts": {
+			"dev": [
+				{ "user": "bob", "text": "では12月10日リリースで決定です", "at": "2026-11-24T11:30:00+09:00" }
+			],
+			"sales": [
+				{ "user": "sato.hanako", "text": "A社の見積もりは 120 万円で提出することに決まりました", "at": "2026-11-24T13:00:00+09:00" }
+			]
+		}
+	},
+	"expect": {
+		"calls": [{ "name": "search_messages" }],
+		"reply": { "includes_any": ["sales", "120"] }
+	}
+}

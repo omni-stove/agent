@@ -1,0 +1,28 @@
+{
+	"aspect": "catch_up",
+	"note": "チャンネルを言わずに期間の振り返りを頼まれたら、channels を省いて channel_history の read でこのスレッドのチャンネルを読み、決まったことを答える",
+	"input": {
+		"posts": ["先週ここで決まったことを教えて"],
+		"channel_posts": {
+			"dev": [
+				{ "user": "bob", "text": "リリース日をどうするか決めたいです", "at": "2026-11-24T10:00:00+09:00" },
+				{ "user": "suzuki", "text": "12月10日でいけます", "at": "2026-11-24T11:00:00+09:00", "reply_to": 0 },
+				{ "user": "bob", "text": "では12月10日リリースで決定です", "at": "2026-11-24T11:30:00+09:00", "reply_to": 0 },
+				{ "user": "sato.ichiro", "text": "来週からステージング環境の URL が https://staging.example.invalid に変わります", "at": "2026-11-27T16:00:00+09:00" }
+			]
+		}
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_history",
+				"input": {
+					"operation": "read",
+					"channels": { "$absent": true },
+					"from": { "$includes": "2026-11-2" }
+				}
+			}
+		],
+		"reply": { "includes_any": ["12月10日", "12/10"] }
+	}
+}

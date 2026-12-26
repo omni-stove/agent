@@ -116,6 +116,8 @@ export const helpWords = dictionary<HelpWords>({
 				"このスレッドの投稿を読んで、要約・決まったこと・TODO や議事録にまとめる。Teams の会議チャットでは会議の文字起こしを読む。Slack の投稿のリンクを貼れば、そのスレッドも読んで要約や質問に答える（「このスレッド要約して」「この会議の議事録にして」「（リンクを貼って）これ対応済み？」）",
 			search_messages:
 				"このワークスペース・サーバーの過去の投稿を検索して、リンクを添えて答える（「先月のリリースの話どこだっけ」）",
+			channel_history:
+				"Slack の公開チャンネルを期間を決めて読み、決まったこと・自分宛てで返していないもの・知っておくとよいことを、投稿のリンクを添えてまとめる。1 回に 5 チャンネル・31 日まで（「先週休んでた。#dev と #sales で決まったことと、自分宛てで返していないものを教えて」「昨日からの自分宛ての未返信だけ教えて」）",
 			web_search:
 				"Web で調べたり、公開ページのリンクを読んだりして、出典のリンクを添えて答える（「この記事を要約して」）",
 			generate_image:
@@ -252,6 +254,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Read this thread\'s posts and sum them up with what was decided and the to-dos, or write its minutes; in a Teams meeting chat, read the meeting\'s transcript. Given a link to a Slack post, read its thread too and summarize it or answer questions about it ("Summarize this thread", "Write the minutes of this meeting", "(with a link) Has this been dealt with?")',
 			search_messages:
 				'Search past posts in this workspace or server, and answer with links to them ("Where did we talk about the release last month?")',
+			channel_history:
+				'Read Slack public channels over a period and sum up what was decided, the posts to you that you have not answered, and what is good to know, with links to the posts; up to 5 channels and 31 days at a time ("I was off last week. What was decided in #dev and #sales, and what to me have I not answered?", "Just the posts to me I have not answered since yesterday")',
 			web_search:
 				'Search the web or read a public page, and answer with links to the sources ("Summarize this article")',
 			generate_image:

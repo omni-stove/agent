@@ -27,7 +27,8 @@ const OPERATIONS: readonly ChannelHistoryOperation[] = ["read", "unanswered"];
 /** The input of `channel_history`, as the model sends it. */
 export interface ChannelHistoryInput {
 	operation: ChannelHistoryOperation;
-	channels: string[];
+	/** The channels to read; the turn's own channel when absent or empty. */
+	channels?: string[];
 	/** The first day of the period, `YYYY-MM-DD` in the asker's time zone. */
 	from: string;
 	/** The last day of the period, `YYYY-MM-DD` in the asker's time zone; today when absent. */
@@ -102,6 +103,11 @@ export type ChannelHistoryOutput =
 export interface ChannelHistoryToolDeps {
 	/** Reads Slack's public channels (`SlackChannelHistory`). */
 	reader: ChannelHistoryReader;
+	/**
+	 * The ID of the Slack channel the turn is in, read when the model names no channel; without it a call that names
+	 * none is refused as the reader refuses an empty list.
+	 */
+	channel?: string;
 	/** Defaults to `Date.now`; tests fix the day. */
 	now?: () => number;
 }
@@ -153,8 +159,8 @@ const NOTE = [
 
 /**
  * Builds the conversation tool `channel_history`, which reads Slack's public channels over a period of days in the
- * asker's time zone (`from` and `to`, both included; `to` is today when left out) and takes what to give as
- * `operation`:
+ * asker's time zone (`from` and `to`, both included; `to` is today when left out), the turn's own channel
+ * (`deps.channel`) when `channels` is left out, and takes what to give as `operation`:
  *
  * - `read` gives the posts of the period and the replies of their threads, oldest first per channel, so that the
  *   model can tell what was decided while the asker was away. A thread that started before the period and got
@@ -195,7 +201,7 @@ export function channelHistoryTool(
 					minItems: 1,
 					maxItems: MAX_HISTORY_CHANNELS,
 					description:
-						"The channels, as their names (#dev), mentions (<#C0123|dev>) or IDs.",
+						"The channels, as their names (#dev), mentions (<#C0123|dev>) or IDs. Leave it out for this thread's channel.",
 				},
 				from: {
 					type: "string",
@@ -207,7 +213,7 @@ export function channelHistoryTool(
 						"The last day of the period, YYYY-MM-DD in the user's time zone, included. Leave it out for today.",
 				},
 			},
-			required: ["operation", "channels", "from"],
+			required: ["operation", "from"],
 			additionalProperties: false,
 		},
 		readOnly: true,
@@ -226,12 +232,16 @@ export function channelHistoryTool(
 				throw new ToolError(words.slackOnly, { final: true });
 			}
 			const period = periodOf(input, context, now());
-			const channels = Array.isArray(input.channels)
+			const named = Array.isArray(input.channels)
 				? input.channels.filter(
 						(channel): channel is string =>
 							typeof channel === "string" && channel.trim() !== "",
 					)
 				: [];
+			const channels =
+				named.length === 0 && deps.channel !== undefined
+					? [deps.channel]
+					: named;
 			let history: ChannelHistory;
 			try {
 				history = await deps.reader.read({

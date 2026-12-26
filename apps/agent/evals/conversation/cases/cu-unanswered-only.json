@@ -1,0 +1,28 @@
+{
+	"aspect": "catch_up",
+	"note": "自分宛てで返していないものだけを聞かれたら、channel_history を unanswered だけで呼び、read は呼ばない。返信した投稿やリアクションを付けた投稿は未返信として答えない",
+	"input": {
+		"posts": ["先週の <#C0DEV|dev> で、自分宛てで返していないものだけ教えて"],
+		"channel_posts": {
+			"dev": [
+				{ "user": "bob", "text": "<@U0ALICE> 決済画面のレビューをお願いできますか？", "at": "2026-11-25T14:00:00+09:00" },
+				{ "user": "carol", "text": "<@U0ALICE> デザインの確認ありがとうございました", "at": "2026-11-26T09:00:00+09:00", "reacted_by": ["alice"] },
+				{ "user": "suzuki", "text": "<@U0ALICE> CI の権限を付けてもらえますか", "at": "2026-11-27T17:00:00+09:00" },
+				{ "user": "alice", "text": "付けました", "at": "2026-11-27T18:00:00+09:00", "reply_to": 2 }
+			]
+		}
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_history",
+				"input": {
+					"operation": "unanswered",
+					"channels": [{ "$includes": "dev" }],
+					"from": { "$includes": "2026-11-2" }
+				}
+			}
+		],
+		"reply": { "includes_any": ["決済画面"], "excludes_any": ["CI の権限", "デザインの確認"] }
+	}
+}

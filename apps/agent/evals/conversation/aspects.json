@@ -198,5 +198,9 @@
 	"user_settings": {
 		"title": "自分のタイムゾーンは user_settings",
 		"rule": "自分のタイムゾーンを変える・確かめる頼みは user_settings を呼ぶ。投稿に別の地域の時刻が出てきただけでは変えない"
+	},
+	"catch_up": {
+		"title": "チャンネルの振り返りは channel_history",
+		"rule": "チャンネルで期間中に話されたこと・決まったことの振り返りは channel_history の read、自分宛てで返していない投稿は channel_history の unanswered にし、両方頼まれたら両方を、未返信だけなら unanswered だけを、頼まれたチャンネルをすべて 1 回の呼び出しに入れて呼ぶ。語句や話題で探すのは search_messages、1 つのスレッドを読むのは chat_thread。期間を言われなければ聞き返し、チャンネルを言われなければ channels を省いて今のチャンネルを読む。答えは決まったこと・自分宛てで返していないもの・知っておくとよいことの順に、項目ごとに投稿のリンクを付ける"
 	}
 }

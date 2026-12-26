@@ -88,7 +88,13 @@ export const CASE_SLACK_CHANNELS: readonly CaseSlackChannel[] = [
 	{ channelId: "C0DEV", name: "dev" },
 	{ channelId: "C0INFRA", name: "infra" },
 	{ channelId: "C0GENERAL", name: "general" },
+	{ channelId: "C0SALES", name: "sales" },
 ];
+
+/** Returns the public channel of the cases' workspace named `name` (without `#`). */
+export function caseSlackChannel(name: string): CaseSlackChannel | undefined {
+	return CASE_SLACK_CHANNELS.find((each) => each.name === name);
+}
 
 /** A group or a person of the cases' workspace, with the user IDs it reaches. */
 export interface CaseSlackRecipient {
