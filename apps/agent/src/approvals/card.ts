@@ -154,10 +154,10 @@ export function requestCard(input: ApprovalCardInput): CardElement {
 						...(approval.reason === null
 							? []
 							: [
-								words.request.reason(
-									truncated(inertText(approval.reason), MAX_REASON_SHOWN),
-								),
-							]),
+									words.request.reason(
+										truncated(inertText(approval.reason), MAX_REASON_SHOWN),
+									),
+								]),
 					].join("\n"),
 				),
 			);
