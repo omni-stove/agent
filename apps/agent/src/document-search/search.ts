@@ -238,27 +238,39 @@ async function confirmedHits(
 
 	const found: { hit: DriveHit; folder: DocumentFolder }[] = [];
 	const checked = new Set<string>();
-	for (const corpus of corpora) {
-		let pageToken: string | undefined;
-		for (let page = 0; page < MAX_PAGES; page++) {
-			const result = await drive.search(terms, corpus, PAGE_SIZE, pageToken);
-			for (const hit of result.files) {
-				if (checked.has(hit.id)) {
-					continue;
+	// A shared drive the user is not a member of answers 404 to files.list even when a folder in it was shared with
+	// them, so those are searched together once among everything they can reach; the hits are placed by their parents.
+	let needsAllDrives = false;
+	for (let round = 0; round < 2; round++) {
+		if (round === 1 && !needsAllDrives) {
+			break;
+		}
+		for (const corpus of round === 0 ? corpora : ["allDrives" as const]) {
+			let pageToken: string | undefined;
+			for (let page = 0; page < MAX_PAGES; page++) {
+				const result = await drive.search(terms, corpus, PAGE_SIZE, pageToken);
+				if (result.unavailable) {
+					needsAllDrives = needsAllDrives || corpus !== "user";
+					break;
 				}
-				checked.add(hit.id);
-				const folder = await containing(hit);
-				if (folder !== null) {
-					found.push({ hit, folder });
-					if (found.length >= MAX_SEARCH_RESULTS) {
-						return found;
+				for (const hit of result.files) {
+					if (checked.has(hit.id)) {
+						continue;
+					}
+					checked.add(hit.id);
+					const folder = await containing(hit);
+					if (folder !== null) {
+						found.push({ hit, folder });
+						if (found.length >= MAX_SEARCH_RESULTS) {
+							return found;
+						}
 					}
 				}
+				if (result.nextPageToken === null) {
+					break;
+				}
+				pageToken = result.nextPageToken;
 			}
-			if (result.nextPageToken === null) {
-				break;
-			}
-			pageToken = result.nextPageToken;
 		}
 	}
 	if (outOfLookups) {

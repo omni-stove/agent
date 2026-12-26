@@ -33,8 +33,11 @@ export interface DriveHit {
 	driveId: string | null;
 }
 
-/** Where `files.list` looks: one shared drive, or what the user can reach outside shared drives. */
-export type DriveCorpus = { drive: string } | "user";
+/**
+ * Where `files.list` looks: one shared drive, what the user can reach outside shared drives, or everything they can
+ * reach, which is how a shared drive they are not a member of is searched.
+ */
+export type DriveCorpus = { drive: string } | "user" | "allDrives";
 
 /**
  * What a folder lookup tells: the folder, `not_folder` when the ID names a file of another kind, or `hidden` when the
@@ -99,7 +102,12 @@ export class DriveFiles {
 		corpus: DriveCorpus,
 		pageSize: number,
 		pageToken?: string,
-	): Promise<{ files: DriveHit[]; nextPageToken: string | null }> {
+	): Promise<{
+		files: DriveHit[];
+		nextPageToken: string | null;
+		/** Drive answered that the user cannot search `corpus`, as it does for a shared drive they are not a member of. */
+		unavailable: boolean;
+	}> {
 		const params = new URLSearchParams({
 			q: [
 				...terms.map((term) => `fullText contains ${quote(term)}`),
@@ -113,8 +121,8 @@ export class DriveFiles {
 			supportsAllDrives: "true",
 			includeItemsFromAllDrives: "true",
 		});
-		if (corpus === "user") {
-			params.set("corpora", "user");
+		if (corpus === "user" || corpus === "allDrives") {
+			params.set("corpora", corpus);
 		} else {
 			params.set("corpora", "drive");
 			params.set("driveId", corpus.drive);
@@ -122,16 +130,9 @@ export class DriveFiles {
 		if (pageToken !== undefined) {
 			params.set("pageToken", pageToken);
 		}
-		let response = await this.#call(`${DRIVE_FILES_API}?${params}`);
-		if (response === null && corpus !== "user") {
-			// A shared drive the user is not a member of answers 404 to files.list, even when a folder in it was shared with
-			// them, so it is searched again among everything they can reach and the hits are placed by their parents.
-			params.set("corpora", "allDrives");
-			params.delete("driveId");
-			response = await this.#call(`${DRIVE_FILES_API}?${params}`);
-		}
+		const response = await this.#call(`${DRIVE_FILES_API}?${params}`);
 		if (response === null) {
-			return { files: [], nextPageToken: null };
+			return { files: [], nextPageToken: null, unavailable: true };
 		}
 		const body = await this.#json<{
 			files?: {
@@ -160,6 +161,7 @@ export class DriveFiles {
 					: [],
 			),
 			nextPageToken: body.nextPageToken ?? null,
+			unavailable: false,
 		};
 	}
 
