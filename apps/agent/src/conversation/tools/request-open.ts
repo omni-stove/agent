@@ -134,7 +134,7 @@ export interface RequestOpenDeps {
 	store: ThreadStore;
 	github: GitHubOperations;
 	users: UserRegistry;
-	/** D1's `threads`: where the thread of the new request is recorded. */
+	/** D1's `threads` and `request_requesters`: where the thread and the requester of the new request are recorded. */
 	directory: ThreadDirectory;
 	/** Reads the materials of `reference_urls` with the caller's permissions. */
 	reader: ReferenceReader;
@@ -343,6 +343,7 @@ export async function openRequestOperation(
 			threadId: deps.threadId,
 			repo,
 			issueNumber: issue.number,
+			requestedBy: context.user,
 		});
 	} catch (error) {
 		console.error("failed to record the thread of", issue.url, error);
