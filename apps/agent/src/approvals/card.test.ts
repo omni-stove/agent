@@ -41,7 +41,9 @@ const MATERIALS: ApprovalMaterials = {
 		kind: "found",
 		items: [
 			{
-				summary: "金額が前回より 30 万円高い",
+				aspect: "amount",
+				current: "150 万円",
+				other: "120 万円",
 				source: {
 					title: "2025 年 [サーバー] 発注",
 					url: "https://docs.example.com/a(1)",
@@ -74,6 +76,9 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 		remindersSent: 0,
 		nextNudgeAt: null,
 		escalatedAt: null,
+		revision: 0,
+		gatherAttempts: 0,
+		gatherLeaseUntil: null,
 		createdAt: 0,
 		updatedAt: 0,
 		...overrides,
@@ -100,7 +105,9 @@ describe("confirmationCard", () => {
 		expect(text).toContain("> 120 万円で発注した");
 		expect(text).toContain("> ＜!channel＞ 保守は 3 年");
 		expect(text).toContain("[購買規程](https://docs.example.com/rules)");
-		expect(text).toContain("• 金額が前回より 30 万円高い");
+		expect(text).toContain(
+			"• 金額: 今回「150 万円」 ／ [2025 年 \\\\[サーバー\\\\] 発注](https://docs.example.com/a%281%29) では「120 万円」",
+		);
 		expect(text).not.toMatch(/<@[UW]|<!channel>/);
 		expect(text).toContain(APPROVAL_SEND_ACTION);
 		expect(text).toContain(APPROVAL_DISCARD_ACTION);

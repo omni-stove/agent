@@ -6,8 +6,10 @@ import type { ChatUser } from "../types";
 export type { SlackNameReader };
 
 /**
- * Where one approval stands (migrations/0041_approvals.sql).
+ * Where one approval stands (migrations/0041_approvals.sql, 0042_approval_gathering.sql).
  *
+ * - `gathering`: its materials are being gathered; no card is posted yet, or the one posted is of what it was before the
+ *   requester changed it.
  * - `pending`: the requester's confirmation card waits for 送る; the approver has not been told.
  * - `requested`: the approver's card (承認 / 差し戻し) is posted, or being posted.
  * - `approved`, `rejected`: the approver decided.
@@ -15,6 +17,7 @@ export type { SlackNameReader };
  * - `failed`: the approver's card could not be posted.
  */
 export type ApprovalStatus =
+	| "gathering"
 	| "pending"
 	| "requested"
 	| "approved"
@@ -24,6 +27,7 @@ export type ApprovalStatus =
 
 /** Every {@link ApprovalStatus}. */
 export const APPROVAL_STATUSES = [
+	"gathering",
 	"pending",
 	"requested",
 	"approved",
@@ -67,10 +71,26 @@ export interface ApplicablePolicy {
 	source: ApprovalSource;
 }
 
-/** One way this case differs from a past case or a rule. */
+/** What a difference is in: the amount, the counterparty, or another term. */
+export type ApprovalDifferenceAspect = "amount" | "counterparty" | "terms";
+
+/** Every {@link ApprovalDifferenceAspect}. */
+export const APPROVAL_DIFFERENCE_ASPECTS = [
+	"amount",
+	"counterparty",
+	"terms",
+] as const satisfies readonly ApprovalDifferenceAspect[];
+
+/**
+ * One way this case differs from a past case or a rule, as the two values side by side, each as written where it comes
+ * from. No words of the agent's own say how they differ, so that none can judge the difference.
+ */
 export interface ApprovalDifference {
-	/** What differs, e.g. 「金額が前回の 1.5 倍」. */
-	summary: string;
+	aspect: ApprovalDifferenceAspect;
+	/** The value of this case, as the request writes it. */
+	current: string;
+	/** The value in the document it is compared with, as the document writes it. */
+	other: string;
 	/** The document it is compared with. */
 	source: ApprovalSource;
 }
@@ -113,7 +133,8 @@ export interface Approval {
 	confirmationMessageId: string | null;
 	/** The approver's card; `null` until it is posted. */
 	requestMessageId: string | null;
-	materials: ApprovalMaterials;
+	/** `null` only while `gathering`, before they are gathered, and once withdrawn then. */
+	materials: ApprovalMaterials | null;
 	locale: Locale;
 	timeZone: TimeZone;
 	status: ApprovalStatus;
@@ -127,6 +148,12 @@ export interface Approval {
 	nextNudgeAt: number | null;
 	/** When the requester was told it is still undecided after the last reminder. */
 	escalatedAt: number | null;
+	/** How many times the requester changed it before 送る. */
+	revision: number;
+	/** How many times gathering its materials was taken up. */
+	gatherAttempts: number;
+	/** Until when the process gathering its materials holds it; `null` when none does. */
+	gatherLeaseUntil: number | null;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -144,6 +171,30 @@ export interface NewApproval {
 	locale: Locale;
 	timeZone: TimeZone;
 }
+
+/** What an approval is asked for with, created at `gathering`; its materials are gathered after. */
+export type NewApprovalRequest = Omit<NewApproval, "materials">;
+
+/**
+ * What the requester changes of an approval before 送る; what is left out stays. A change of the subject, the details or
+ * the terms has the materials gathered again.
+ */
+export interface ApprovalRevision {
+	approver?: ChatUser;
+	subject?: string;
+	details?: string;
+	conditions?: ApprovalCondition[];
+	/** `null` takes the deadline off. */
+	deadlineAt?: number | null;
+}
+
+/**
+ * Gathers the materials of an approval from what it asks for. It does not throw for what it could not look into: that
+ * is told in the materials, so that the request goes on.
+ */
+export type ApprovalEvidenceGatherer = (
+	approval: Approval,
+) => Promise<ApprovalMaterials>;
 
 /**
  * Why an operation was refused, for the one who asked for it to be told.

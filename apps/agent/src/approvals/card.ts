@@ -70,7 +70,8 @@ const SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
  * links and quotes, or why none was found or could be looked for. No one is mentioned.
  *
  * While `pending`, it offers 送る ({@link APPROVAL_SEND_ACTION}) and やめる ({@link APPROVAL_DISCARD_ACTION}); after,
- * it says whether it was sent, cancelled, withdrawn or failed, and has no buttons.
+ * it says whether it was sent, cancelled, withdrawn or failed, and has no buttons. Back at `gathering`, as the
+ * requester changed it, it says that a new card follows.
  */
 export function confirmationCard(input: ApprovalCardInput): CardElement {
 	const { approval } = input;
@@ -324,6 +325,9 @@ function summary(
 /** One part for each kind of material, always all three, so that what was not found shows too. */
 function materials(approval: Approval, words: Words): CardPart[] {
 	const labels = words.materials;
+	if (approval.materials === null) {
+		return [CardText(`*${labels.heading}*\n${labels.gathering}`)];
+	}
 	const { similarCases, policies, differences } = approval.materials;
 	return [
 		CardText(`*${labels.heading}*`),
@@ -342,8 +346,8 @@ function materials(approval: Approval, words: Words): CardPart[] {
 		),
 		CardText(
 			finding(labels.differences, differences, words, (item) => [
-				`• ${inertText(item.summary)}`,
-				...sourceLines(item.source, "").map((line) => `  ${line}`),
+				`• ${labels.aspects[item.aspect]}: ${labels.current(inertText(truncated(item.current, MAX_QUOTE_LENGTH)))} ／ ${labels.other(link(item.source.title, item.source.url), inertText(truncated(item.other, MAX_QUOTE_LENGTH)))}`,
+				...quoteLines(item.source.quote).map((line) => `  ${line}`),
 			]),
 		),
 	];
@@ -379,10 +383,16 @@ function finding<Item>(
 
 /** A source as a link to its document, with what is quoted from it under it. */
 function sourceLines(source: ApprovalSource, after: string): string[] {
-	const quote = inertText(truncated(source.quote, MAX_QUOTE_LENGTH))
+	return [
+		`• ${link(source.title, source.url)}${after}`,
+		...quoteLines(source.quote),
+	];
+}
+
+function quoteLines(quote: string): string[] {
+	return inertText(truncated(quote, MAX_QUOTE_LENGTH))
 		.split("\n")
 		.map((line) => `> ${line}`);
-	return [`• ${link(source.title, source.url)}${after}`, ...quote];
 }
 
 /** A Markdown link whose label is plain text and whose URL cannot end the link early. */
@@ -398,6 +408,8 @@ function link(title: string, url: string): string {
 function confirmationEnding(approval: Approval, words: Words): string {
 	const ended = words.confirmation.ended;
 	switch (approval.status) {
+		case "gathering":
+			return ended.revised;
 		case "withdrawn":
 			return approval.requestedAt === null ? ended.discarded : ended.withdrawn;
 		case "failed":

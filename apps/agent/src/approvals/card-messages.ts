@@ -30,6 +30,10 @@ export const approvalWords = dictionary({
 			unavailable: (reason: string) => `調べられなかった（${reason}）`,
 			outcome: (outcome: string) => `（${outcome}）`,
 			more: (count: number) => `ほか ${count} 件`,
+			gathering: "集めている途中。",
+			aspects: { amount: "金額", counterparty: "相手先", terms: "条件" },
+			current: (value: string) => `今回「${value}」`,
+			other: (source: string, value: string) => `${source} では「${value}」`,
 		},
 		confirmation: {
 			title: "この内容で承認を頼む？",
@@ -41,6 +45,8 @@ export const approvalWords = dictionary({
 				discarded: "やめた。承認者には知らせていない。",
 				withdrawn: "取り下げた。",
 				failed: "承認者に送れなかった。",
+				revised:
+					"直した内容で判断材料を集め直している。できたら新しいカードを出す。",
 			},
 		},
 		request: {
@@ -117,6 +123,14 @@ export const approvalWords = dictionary({
 			unavailable: (reason: string) => `Could not be looked up (${reason})`,
 			outcome: (outcome: string) => ` (${outcome})`,
 			more: (count: number) => `and ${count} more`,
+			gathering: "Still being gathered.",
+			aspects: {
+				amount: "Amount",
+				counterparty: "Counterparty",
+				terms: "Terms",
+			},
+			current: (value: string) => `this time "${value}"`,
+			other: (source: string, value: string) => `${source}: "${value}"`,
 		},
 		confirmation: {
 			title: "Ask for approval with this?",
@@ -128,6 +142,8 @@ export const approvalWords = dictionary({
 				discarded: "Cancelled. The approver was not told.",
 				withdrawn: "Withdrawn.",
 				failed: "Could not send it to the approver.",
+				revised:
+					"Gathering the materials again for the changes. A new card follows when done.",
 			},
 		},
 		request: {

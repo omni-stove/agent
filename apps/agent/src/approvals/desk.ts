@@ -2,19 +2,37 @@ import { addDays, DEFAULT_TIME_ZONE } from "../i18n/time-zone";
 import { isBusinessDay } from "../meetings/slots";
 import type { ChatUser } from "../types";
 import { approvalWords } from "./card-messages";
+import { evidenceWords } from "./evidence-messages";
 import type { ApprovalStore } from "./store";
 import type {
 	Approval,
 	ApprovalCardInput,
+	ApprovalCondition,
 	ApprovalDecision,
+	ApprovalEvidenceGatherer,
+	ApprovalMaterials,
 	ApprovalOperationOutcome,
 	ApprovalPoster,
+	ApprovalRevision,
 	NewApproval,
+	NewApprovalRequest,
 	SlackNameReader,
 } from "./types";
 
 const HOUR_MS = 60 * 60 * 1000;
 const NUDGE_HOUR_MS = 10 * HOUR_MS;
+
+/**
+ * How long a process that took up gathering an approval's materials holds it: searching the folders and reading what
+ * was found takes a minute or so, and one that has not finished by then is taken as stopped.
+ */
+export const APPROVAL_GATHER_LEASE_MS = 5 * 60 * 1000;
+
+/**
+ * How many times gathering is taken up before the confirmation card is posted with what is known: one that keeps
+ * stopping would otherwise keep the requester waiting for good.
+ */
+export const MAX_APPROVAL_GATHER_ATTEMPTS = 3;
 
 /**
  * Returns when to nudge next after `after`: 10:00 JST of the first business day (a weekday that is not a Japanese day
@@ -35,6 +53,8 @@ export interface ApprovalDeskDeps {
 	store: ApprovalStore;
 	poster: ApprovalPoster;
 	names: SlackNameReader;
+	/** Gathers the materials of what {@link StoreApprovalDesk.open} creates; {@link StoreApprovalDesk.gather} needs it. */
+	gatherer?: ApprovalEvidenceGatherer;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -54,13 +74,164 @@ export class StoreApprovalDesk {
 	readonly #store: ApprovalStore;
 	readonly #poster: ApprovalPoster;
 	readonly #names: SlackNameReader;
+	readonly #gatherer: ApprovalEvidenceGatherer | undefined;
 	readonly #now: () => number;
 
 	constructor(deps: ApprovalDeskDeps) {
 		this.#store = deps.store;
 		this.#poster = deps.poster;
 		this.#names = deps.names;
+		this.#gatherer = deps.gatherer;
 		this.#now = deps.now ?? Date.now;
+	}
+
+	/**
+	 * Creates the approval at `gathering`, for its materials to be gathered by {@link gather} after the reply, and posts
+	 * nothing yet. The approver is not told. The requester cannot be the approver.
+	 */
+	async open(input: NewApprovalRequest): Promise<ApprovalOperationOutcome> {
+		if (sameUser(input.approver, input.requester)) {
+			return { kind: "refused", reason: "self_approval" };
+		}
+		return { kind: "done", approval: await this.#store.open(input) };
+	}
+
+	/**
+	 * Changes the approval `id` before 送る, while it is `gathering` or `pending`. Only its requester may, and the
+	 * requester cannot be made the approver.
+	 *
+	 * A change of the subject, the details or the terms moves it back to `gathering`, to have its materials gathered
+	 * again by {@link gather}, and takes the buttons off its confirmation card; any other change rewrites the card in
+	 * place.
+	 */
+	async revise(input: {
+		id: number;
+		by: ChatUser;
+		changes: ApprovalRevision;
+	}): Promise<ApprovalOperationOutcome> {
+		const approval = await this.#store.find(input.id);
+		if (approval === null) {
+			return { kind: "not_found" };
+		}
+		if (!sameUser(approval.requester, input.by)) {
+			return { kind: "forbidden" };
+		}
+		if (approval.status !== "gathering" && approval.status !== "pending") {
+			return { kind: "conflict", approval };
+		}
+		const { changes } = input;
+		if (
+			changes.approver !== undefined &&
+			sameUser(changes.approver, approval.requester)
+		) {
+			return { kind: "refused", reason: "self_approval" };
+		}
+		const revised = await this.#store.revise({
+			id: approval.id,
+			revision: approval.revision,
+			changes,
+			regather: changesWhatIsAsked(approval, changes),
+		});
+		if (revised === null) {
+			return this.#conflict(approval);
+		}
+		if (revised.status === "gathering" || approval.status === "pending") {
+			await this.#updateConfirmation(await this.#card(revised));
+		}
+		return { kind: "done", approval: revised };
+	}
+
+	/**
+	 * Gathers the materials of the `gathering` approval `id` and posts the requester's confirmation card with them,
+	 * moving it to `pending`: after the reply that created or changed it, and from the sweep for one whose process
+	 * stopped. Materials gathered before the process stopped are not gathered again. What could not be looked into is
+	 * told in the materials; after {@link MAX_APPROVAL_GATHER_ATTEMPTS} attempts the card is posted without gathering.
+	 *
+	 * A card posted for what was changed or withdrawn meanwhile is rewritten to say so.
+	 *
+	 * @returns The approval as it now is, or `null` when another process holds it, it is not `gathering`, or it was
+	 *   changed or withdrawn while it was gathered.
+	 * @throws When the card cannot be posted, left for the sweep to try again (withdrawn after the last attempt), and
+	 *   when the desk has no gatherer.
+	 */
+	async gather(id: number): Promise<Approval | null> {
+		const now = this.#now();
+		const claimed = await this.#store.claimGathering({
+			id,
+			now,
+			leaseUntil: now + APPROVAL_GATHER_LEASE_MS,
+		});
+		if (claimed === null) {
+			return null;
+		}
+		let current = claimed;
+		if (current.materials === null) {
+			const materials =
+				claimed.gatherAttempts > MAX_APPROVAL_GATHER_ATTEMPTS
+					? unavailableMaterials(evidenceWords(claimed.locale).gaveUp)
+					: await this.#gathered(claimed);
+			const saved = await this.#store.setMaterials({
+				id,
+				revision: claimed.revision,
+				materials,
+			});
+			if (saved === null) {
+				return null;
+			}
+			current = saved;
+		}
+		const card = await this.#card({ ...current, status: "pending" });
+		let messageId: string;
+		try {
+			messageId = await this.#poster.postConfirmation(card);
+		} catch (error) {
+			console.error(
+				`could not post the confirmation card of the approval ${id}`,
+				error,
+			);
+			if (current.gatherAttempts >= MAX_APPROVAL_GATHER_ATTEMPTS) {
+				const withdrawn = await this.#store.withdraw({
+					id,
+					from: "gathering",
+					revision: current.revision,
+				});
+				if (withdrawn !== null && withdrawn.confirmationMessageId !== null) {
+					await this.#updateConfirmation(await this.#card(withdrawn));
+				}
+			}
+			throw error;
+		}
+		const ready = await this.#store.ready({
+			id,
+			revision: current.revision,
+			messageId,
+		});
+		if (ready !== null) {
+			return ready;
+		}
+		const moved = await this.#store.find(id);
+		if (moved !== null) {
+			await this.#updateConfirmation({
+				...(await this.#card(moved)),
+				approval: { ...moved, confirmationMessageId: messageId },
+			});
+		}
+		return null;
+	}
+
+	async #gathered(approval: Approval): Promise<ApprovalMaterials> {
+		if (this.#gatherer === undefined) {
+			throw new Error("the approval desk has no gatherer of materials");
+		}
+		try {
+			return await this.#gatherer(approval);
+		} catch (error) {
+			console.error(
+				`could not gather the materials of the approval ${approval.id}`,
+				error,
+			);
+			return unavailableMaterials(evidenceWords(approval.locale).failed);
+		}
 	}
 
 	/**
@@ -147,8 +318,9 @@ export class StoreApprovalDesk {
 	}
 
 	/**
-	 * Withdraws the approval `id`: やめる before it was sent, or a withdrawal after, which stops the reminders and takes
-	 * the buttons off the approver's card. Only its requester may, and only before it is decided.
+	 * Withdraws the approval `id`: while its materials are gathered, やめる before it was sent, or a withdrawal after,
+	 * which stops the reminders and takes the buttons off the approver's card. Only its requester may, and only before
+	 * it is decided.
 	 */
 	async withdraw(input: {
 		id: number;
@@ -161,7 +333,11 @@ export class StoreApprovalDesk {
 		if (!sameUser(approval.requester, input.by)) {
 			return { kind: "forbidden" };
 		}
-		if (approval.status !== "pending" && approval.status !== "requested") {
+		if (
+			approval.status !== "gathering" &&
+			approval.status !== "pending" &&
+			approval.status !== "requested"
+		) {
 			return { kind: "conflict", approval };
 		}
 		const withdrawn = await this.#store.withdraw({
@@ -332,6 +508,37 @@ export class StoreApprovalDesk {
 
 function sameUser(a: ChatUser, b: ChatUser): boolean {
 	return a.platform === b.platform && a.userId === b.userId;
+}
+
+/** Whether `changes` change what the materials are gathered from: the subject, the details or the terms. */
+function changesWhatIsAsked(
+	approval: Approval,
+	changes: ApprovalRevision,
+): boolean {
+	const changed = (given: string | undefined, now: string) =>
+		given !== undefined && given.trim() !== now;
+	return (
+		changed(changes.subject, approval.subject) ||
+		changed(changes.details, approval.details) ||
+		(changes.conditions !== undefined &&
+			termsKey(changes.conditions) !== termsKey(approval.conditions))
+	);
+}
+
+function termsKey(conditions: readonly ApprovalCondition[]): string {
+	return JSON.stringify(
+		conditions.map(({ label, value }) => [label.trim(), value.trim()]),
+	);
+}
+
+/** Materials that tell, for every kind, that they could not be looked into, for `reason`. */
+function unavailableMaterials(reason: string): ApprovalMaterials {
+	const unavailable = { kind: "unavailable" as const, reason };
+	return {
+		similarCases: unavailable,
+		policies: unavailable,
+		differences: unavailable,
+	};
 }
 
 function reasonOf(error: unknown): string {
