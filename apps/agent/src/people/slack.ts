@@ -287,6 +287,26 @@ export class SlackPeople {
 	}
 
 	/**
+	 * Reads the names of public channels by ID from the cached channel list, without reading their members.
+	 *
+	 * @returns For each of `channelIds` the list has, its name; one the list lacks (private, archived) is left out.
+	 * @throws {Error} When the list cannot be read.
+	 */
+	async channelNamesById(
+		channelIds: readonly string[],
+	): Promise<Map<string, string>> {
+		const wanted = new Set(channelIds);
+		const names = new Map<string, string>();
+		for (const channel of (await this.#channels()).channels) {
+			const [entry] = channelEntry(channel);
+			if (entry !== undefined && wanted.has(entry.item.channelId)) {
+				names.set(entry.item.channelId, entry.item.name);
+			}
+		}
+		return names;
+	}
+
+	/**
 	 * Reads the names of `userIds` from Slack's user list, for the features that show people by name without
 	 * mentioning them. Unlike the lookups, nobody is screened out: a deactivated user still has a name to show.
 	 *

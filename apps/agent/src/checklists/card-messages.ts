@@ -79,7 +79,7 @@ export const checklistCardWords = dictionary({
 		},
 		press: {
 			notFound: "このチェックリストは見つかりません。",
-			done: (finished: boolean) =>
+			done: (finished: boolean): string =>
 				finished
 					? "完了にしました。これですべての項目が終わりです。"
 					: "完了にしました。",
