@@ -45,6 +45,8 @@ async function ingressFor(env: Env): Promise<Ingress> {
 			agent.runUnattended(input) as Promise<string | null>,
 		takeApiTurn: (job) => agent.takeApiTurn(job),
 		watchRuns: () => agent.watchRuns(),
+		receiveSlackJoin: (payload) => agent.receiveSlackJoin(payload),
+		checkChecklistLink: (user, kind) => agent.checkChecklistLink(user, kind),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};
 }
@@ -75,6 +77,7 @@ export default {
 					await discordGatewayFor(env)?.ensureRunning();
 				},
 				patrolSurveys: async () => (await ingress()).patrolSurveys(),
+				patrolChecklists: async () => (await ingress()).patrolChecklists(),
 				...proposalJobsFor(env),
 				...investigationJobsFor(
 					env,

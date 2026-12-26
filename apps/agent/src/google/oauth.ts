@@ -93,6 +93,11 @@ export interface GoogleOAuthDeps {
 	fetch?: typeof fetch;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
+	/**
+	 * Told after the callback stored `user`'s link, after the response, so that what waits for the link (a checklist's
+	 * step) goes on without waiting for a sweep. A failure is logged; the link stays.
+	 */
+	linked?: (env: Env, user: ChatUser) => Promise<void>;
 }
 
 type AppContext = Context<{ Bindings: Env }>;
@@ -108,7 +113,8 @@ type AppContext = Context<{ Bindings: Env }>;
  *   Google's consent screen for {@link GOOGLE_SCOPES}, offline (to get a refresh token), always asking for consent
  *   (so that a refresh token is returned even to a user who linked before), with PKCE (S256).
  * - `GET /oauth/google/callback` exchanges the code, and stores the account's address and the encrypted refresh
- *   token for the user in `state` (`D1GoogleCredentials.save`), replacing an earlier link. It answers an HTML
+ *   token for the user in `state` (`D1GoogleCredentials.save`), replacing an earlier link, and tells
+ *   `deps.linked` after the response. It answers an HTML
  *   page naming the chat account and the Google address linked and telling the user to go back to the thread, in
  *   the thread's language that `state` carries.
  *
@@ -314,6 +320,19 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			refreshToken: exchanged.refreshToken,
 			scopes: exchanged.scopes,
 		});
+		if (deps.linked !== undefined) {
+			const told = deps.linked(c.env, user).catch((error: unknown) => {
+				console.error(
+					`what waits for the Google link of ${user.userId} could not be told`,
+					error,
+				);
+			});
+			try {
+				c.executionCtx.waitUntil(told);
+			} catch {
+				// Hono throws when the request has no ExecutionContext, as under Node in tests; the promise still runs.
+			}
+		}
 		const found =
 			link === undefined
 				? null

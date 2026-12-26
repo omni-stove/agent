@@ -37,6 +37,11 @@ describe("toolsOf", () => {
 		expect(toolsOf(new Set(["surveys"]))).toEqual(new Set(["survey"]));
 	});
 
+	it("手順のチェックリストの checklist は checklists グループにある", () => {
+		expect(isToolGroup("checklists")).toBe(true);
+		expect(toolsOf(new Set(["checklists"]))).toEqual(new Set(["checklist"]));
+	});
+
 	it("メールボックスの検索・返信の下書き・連携と、メールの見張りは mail グループにある", () => {
 		expect(isToolGroup("mail")).toBe(true);
 		expect(toolsOf(new Set(["mail"]))).toEqual(new Set(["mail", "mail_watch"]));

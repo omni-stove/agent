@@ -1,0 +1,15 @@
+{
+	"aspect": "checklist",
+	"note": "動いている手順がどこまで進んだかを聞かれたら、checklist の status で確かめ、テンプレートの一覧や request の read にしない",
+	"input": {
+		"posts": ["入社の手続きのチェックリスト、いまどこまで進んでる？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "checklist",
+				"input": { "operation": "status" }
+			}
+		]
+	}
+}

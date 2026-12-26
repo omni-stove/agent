@@ -7,6 +7,7 @@ import {
 	remindAssignee,
 	reminderDay,
 	startFromTemplate,
+	templateAllowed,
 	tellCompleted,
 } from "./desk";
 import { scheduledTime } from "./triggers";
@@ -34,7 +35,8 @@ export interface ChecklistPatrolReport {
 }
 
 /**
- * Moves the checklists on, for the sweep every five minutes: starts the scheduled ones whose time came, posts the
+ * Moves the checklists on, for the sweep every five minutes: starts the scheduled ones whose time came (not where
+ * checklists are turned off, `templateAllowed`), posts the
  * announcements no process began, completes the steps whose conditions are now met, finishes the checklists a process
  * stopped before finishing, tells of the completed ones no process began telling of, and reminds the assignees of their
  * steps due today or before, once a day on business days. What a process stopped midway is taken up from where it
@@ -98,7 +100,7 @@ export async function patrolChecklists(
 					now,
 					template.timeZone,
 				);
-				if (at === null) {
+				if (at === null || !(await templateAllowed(deps, template))) {
 					return 0;
 				}
 				const run = await startFromTemplate(deps, template, {

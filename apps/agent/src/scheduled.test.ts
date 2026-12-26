@@ -49,11 +49,17 @@ describe("runScheduled", () => {
 			advance?: Error;
 			mailDigests?: Error;
 			surveys?: Error;
+			checklists?: Error;
 		} = {},
 	) {
 		const surveys = vi.fn(async () => {
 			if (fail.surveys !== undefined) {
 				throw fail.surveys;
+			}
+		});
+		const checklists = vi.fn(async () => {
+			if (fail.checklists !== undefined) {
+				throw fail.checklists;
 			}
 		});
 		const timeOut = vi.fn(async () => {
@@ -122,8 +128,10 @@ describe("runScheduled", () => {
 				advanceMailJobs: advance,
 				postMailDigests: mailDigests,
 				patrolSurveys: surveys,
+				patrolChecklists: checklists,
 			},
 			surveys,
+			checklists,
 			timeOut,
 			patrol,
 			advance,
@@ -335,6 +343,40 @@ describe("runScheduled", () => {
 		expect(gateway).toHaveBeenCalledOnce();
 		expect(timeOut).toHaveBeenCalledOnce();
 		expect(patrol).toHaveBeenCalledOnce();
+		expect(open).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["a weekday morning", "2026-11-30T23:00:00Z"],
+		["Saturday afternoon", "2026-12-05T05:35:00Z"],
+	])("patrols the checklists on %s", async (_, at) => {
+		const { jobs: run, checklists } = jobs();
+		await runScheduled({ scheduledTime: Date.parse(at) }, run);
+		expect(checklists).toHaveBeenCalledOnce();
+	});
+
+	it("logs a patrol of checklists that fails, and still runs the other jobs", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("D1 is down");
+		const {
+			jobs: run,
+			gateway,
+			timeOut,
+			patrol,
+			surveys,
+			open,
+		} = jobs({ checklists: failure });
+		await expect(
+			runScheduled({ scheduledTime: Date.parse("2026-11-30T23:00:00Z") }, run),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("checklists"),
+			failure,
+		);
+		expect(gateway).toHaveBeenCalledOnce();
+		expect(timeOut).toHaveBeenCalledOnce();
+		expect(patrol).toHaveBeenCalledOnce();
+		expect(surveys).toHaveBeenCalledOnce();
 		expect(open).toHaveBeenCalledOnce();
 	});
 

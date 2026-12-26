@@ -119,6 +119,7 @@ import { channelHistoryTool } from "./tools/channel-history";
 import { channelNoteTool } from "./tools/channel-note";
 import { channelPostTool } from "./tools/channel-post";
 import { chatThreadTool } from "./tools/chat-thread";
+import { type ChecklistToolDeps, checklistTool } from "./tools/checklist";
 import { createChannelTool } from "./tools/create-channel";
 import { type FreeeExpenseDeps, freeeTool } from "./tools/freee";
 import {
@@ -219,6 +220,7 @@ export type ConversationToolName =
 	| "reminder"
 	| "channel_post"
 	| "survey"
+	| "checklist"
 	| "task"
 	| "mail"
 	| "mail_watch"
@@ -709,6 +711,17 @@ export interface ConversationDeps {
 	 */
 	surveys?: SurveyToolDeps;
 	/**
+	 * What `checklist` reaches: the checklists' store and drafts, the poster of their announcements, Slack's names and
+	 * the admins. Without it, with the `checklists` group turned off, or on a platform other than Slack, `checklist` is
+	 * not offered.
+	 */
+	checklists?: ChecklistToolDeps;
+	/**
+	 * Told when `access` registers a user's GitHub login, so that the checklists' steps waiting for it are completed
+	 * without waiting for the sweep. It returns at once; what it does is not awaited.
+	 */
+	githubRegistered?: (user: ChatUser) => void;
+	/**
 	 * Reads the requester's own Google Calendar for `calendar`'s `list` (`googleCalendarAgendaFor`). Without it `list`
 	 * is not offered, and `reminder`'s `set` takes no `agenda`, as the morning agendas read the same calendar.
 	 */
@@ -894,7 +907,8 @@ export interface ConversationDeps {
  * the channel's image templates,
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
  * something to another public channel and tell the thread of its first reply, ask Slack user groups, people or a
- * channel's members a question and collect their answers, read
+ * channel's members a question and collect their answers, keep the checklists started when someone joins Slack or a
+ * channel or on a schedule, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, link or unlink the user's mailboxes (Gmail, Outlook, IMAP), find an email in one and save a reply to it as a
  * draft or have the agent work out that reply from the repo, watch a mailbox for emails to answer, keep, list, change or forget the
@@ -927,7 +941,8 @@ export interface ConversationDeps {
  * `cancel` refusing all but who set it and the admins), `channel_post` when {@link ConversationDeps.relays} is given,
  * `survey` to a Slack user when {@link ConversationDeps.surveys} is given (a question is sent only by its requester's
  * press of 送る on its confirmation card, and the thread's questions under way are shown to the model),
- * `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
+ * `checklist` to a Slack user when {@link ConversationDeps.checklists} is given (a template takes effect only by an
+ * admin's press on its confirmation card), `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
  * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
  * 「実行する」 on its card; `find_slots` for the third), `task` when
@@ -1013,6 +1028,11 @@ export class Conversation {
 			disabled.has("surveys") || turn.user.platform !== "slack"
 				? undefined
 				: deps.surveys;
+		// The checklists start on Slack's joins and post in Slack's channels alone.
+		const checklistDeps =
+			disabled.has("checklists") || turn.user.platform !== "slack"
+				? undefined
+				: deps.checklists;
 		const calendarDeps: CalendarToolDeps = {
 			agenda: deps.calendarAgenda,
 			changes: deps.calendarChanges,
@@ -1028,6 +1048,7 @@ export class Conversation {
 			...(noticeDeps === undefined ? (["reminder"] as const) : []),
 			...(relayDeps === undefined ? (["channel_post"] as const) : []),
 			...(surveyDeps === undefined ? (["survey"] as const) : []),
+			...(checklistDeps === undefined ? (["checklist"] as const) : []),
 			...(linkedThreads === undefined && thisThread === undefined
 				? (["chat_thread"] as const)
 				: []),
@@ -1196,7 +1217,18 @@ export class Conversation {
 		const settings = deps.settings ?? settingsStoreFor(deps.env);
 		const userSettings = deps.userSettings ?? userSettingsFor(deps.env);
 		offer(userSettingsTool({ userSettings, now: deps.now }));
-		offer(accessTool({ users: deps.users, admins, root, roster, settings }));
+		offer(
+			accessTool({
+				users: deps.users,
+				admins,
+				root,
+				roster,
+				settings,
+				...(deps.githubRegistered === undefined
+					? {}
+					: { registered: deps.githubRegistered }),
+			}),
+		);
 		offer(
 			channelBindingTool({
 				users: deps.users,
@@ -1264,6 +1296,9 @@ export class Conversation {
 			offer(
 				surveyTool({ ...surveyDeps, ...(now === undefined ? {} : { now }) }),
 			);
+		}
+		if (checklistDeps !== undefined) {
+			offer(checklistTool(checklistDeps));
 		}
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));

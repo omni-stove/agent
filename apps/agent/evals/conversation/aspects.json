@@ -202,5 +202,9 @@
 	"catch_up": {
 		"title": "チャンネルの振り返りは channel_history",
 		"rule": "チャンネルで期間中に話されたこと・決まったことの振り返りは channel_history の read、自分宛てで返していない投稿は channel_history の unanswered にし、両方頼まれたら両方を、未返信だけなら unanswered だけを、頼まれたチャンネルをすべて 1 回の呼び出しに入れて呼ぶ。語句や話題で探すのは search_messages、1 つのスレッドを読むのは chat_thread。期間を言われなければ聞き返し、チャンネルを言われなければ channels を省いて今のチャンネルを読む。答えは決まったこと・自分宛てで返していないもの・知っておくとよいことの順に、項目ごとに投稿のリンクを付ける"
+	},
+	"checklist": {
+		"title": "完了まで追う手順は checklist",
+		"rule": "人がワークスペースやチャンネルに参加したとき、または決まった時に、担当と期限つきの手順を完了まで追うよう頼まれたら checklist の register にし、参加した本人の手順は assignee を joiner に、連携や参加で終わる手順は condition を付ける。進み具合は status、手順を別の人に渡すのは reassign。1 度きりや定期で知らせるだけで完了を追わない頼みは reminder にし、checklist にしない"
 	}
 }

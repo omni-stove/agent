@@ -1,0 +1,34 @@
+{
+	"aspect": "checklist",
+	"note": "人がワークスペースに入ったときに本人が進める手順を完了まで追うよう頼まれたら、reminder にせず checklist の register にし、本人の手順は joiner に、連携で終わる手順には github と google の condition を付ける",
+	"input": {
+		"posts": [
+			"新しい人がワークスペースに入ったら #general で、本人に GitHub の登録と Google の連携を当日中に進めてもらう手順を作って。どちらも連携したら完了で"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "checklist",
+				"input": {
+					"operation": "register",
+					"trigger": { "kind": "team_join" },
+					"channel": { "$includes": "general" },
+					"steps": [
+						{
+							"assignee": { "kind": "joiner" },
+							"condition": { "kind": "github" }
+						},
+						{
+							"assignee": { "kind": "joiner" },
+							"condition": { "kind": "google" }
+						}
+					]
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["<@"]
+		}
+	}
+}

@@ -82,6 +82,7 @@ export const HELP_ENTRIES = {
 	reminder: { section: "errands" },
 	channel_post: { section: "errands" },
 	survey: { section: "errands" },
+	checklist: { section: "errands" },
 	task: { section: "errands" },
 	mail: { section: "errands" },
 	mail_watch: { section: "errands" },

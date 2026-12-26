@@ -22,6 +22,15 @@ import {
 } from "../chat/platforms";
 import type { PlatformAdapter } from "../chat/platforms/types";
 import { REACTION_CLAIM_TTL_MS, slackReactedPosts } from "../chat/reactions";
+import type { ChecklistPatrolReport } from "../checklists/patrol";
+import {
+	type ChecklistService,
+	checklistLinked,
+	checklistServiceFor,
+	receiveSlackJoin,
+	slackJoinDepsFor,
+	sweepChecklists,
+} from "../checklists/service";
 import {
 	anthropicMessages,
 	type ConversationTurn,
@@ -123,6 +132,9 @@ const RECONCILE_CALLBACK = "reconcileRuns";
 /** The method the API's turns are scheduled to run in ({@link IngressAgent.takeApiTurn}). */
 const API_TURN_CALLBACK = "runApiTurn";
 
+/** The method Slack's join callbacks are scheduled to run in ({@link IngressAgent.receiveSlackJoin}). */
+const SLACK_JOIN_CALLBACK = "startSlackJoin";
+
 // GitHub computes a PR's mergeability lazily after its base moves, so reading it right at the merge gives unknown.
 const CONFLICT_CHECK_DELAY_SECONDS = 60;
 const CONFLICT_CHECK_ATTEMPTS = 3;
@@ -221,10 +233,12 @@ type Bot = ReturnType<typeof createBot>;
  * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `postToChannel`, `runUnattended` and
  * `takeApiTurn` from `POST /api/turns`, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders and notices, `publishToThread` for the cards its notices redraw, and `postToChannel` for its notices
- * to the channel, and `postInThread`, `postSurveyCard` and `editInThread` for the cards of its questions; `postCardToChannel` from the
- * proposals webhook and the release demos webhook, `deleteFromChannel` from the proposals webhook, and `patrolSurveys`
- * from the Cron Trigger. The buttons of the questions' cards and their answer modal are handled here, outside of any
- * thread's Agent.
+ * to the channel, `postInThread`, `postSurveyCard` and `editInThread` for the cards of its questions and checklists,
+ * and `checkChecklistLink` once a GitHub login is registered; `postCardToChannel` from the
+ * proposals webhook and the release demos webhook, `deleteFromChannel` from the proposals webhook, `receiveSlackJoin`
+ * from the Slack webhook, `checkChecklistLink` from the Google linking route, and `patrolSurveys` and
+ * `patrolChecklists` from the Cron Trigger. The buttons of the questions' and the checklists' cards and the questions'
+ * answer modal are handled here, outside of any thread's Agent.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -532,6 +546,81 @@ export class IngressAgent extends Agent<Env> {
 	}
 
 	/**
+	 * Takes a `team_join` or `member_joined_channel` callback the Slack webhook read from its body
+	 * (`slackJoinCallback`), scheduling {@link startSlackJoin} with it at once and returning, so that the webhook answers
+	 * within Slack's 3 seconds and a failure to take it is answered with an error Slack retries.
+	 */
+	async receiveSlackJoin(payload: Record<string, unknown>): Promise<void> {
+		await this.schedule<Record<string, unknown>>(
+			0,
+			SLACK_JOIN_CALLBACK,
+			payload,
+		);
+	}
+
+	/**
+	 * The scheduled callback of {@link receiveSlackJoin}: starts the checklists the join triggers and completes the steps
+	 * waiting for it (`receiveSlackJoin` of src/checklists/service.ts). The same callback taken twice starts each
+	 * checklist once. What fails is logged, as nothing awaits it.
+	 */
+	async startSlackJoin(payload: Record<string, unknown>): Promise<void> {
+		try {
+			const report = await receiveSlackJoin(
+				this.#checklistService(),
+				payload,
+				slackJoinDepsFor(this.env),
+			);
+			console.log(`checklists: a Slack join: ${JSON.stringify(report)}`);
+		} catch (error) {
+			console.error("checklists: could not take a Slack join", error);
+		}
+	}
+
+	/**
+	 * Completes, without waiting for the sweep, the steps of `user` that their link of `kind` completes
+	 * (`checklistLinked`): the Google linking route calls it once an account is linked, and a `ThreadAgent` once a
+	 * GitHub login is registered.
+	 *
+	 * @throws If D1 cannot be read.
+	 */
+	async checkChecklistLink(
+		user: ChatUser,
+		kind: "github" | "google",
+	): Promise<void> {
+		const report = await checklistLinked(this.#checklistService(), {
+			user,
+			kind,
+		});
+		if (report.completed > 0 || report.failed > 0) {
+			console.log(
+				`checklists: ${user.userId} linked ${kind}: ${JSON.stringify(report)}`,
+			);
+		}
+	}
+
+	/**
+	 * Moves the checklists on (`sweepChecklists`): starts the scheduled ones whose time came, completes the steps whose
+	 * conditions are met, finishes and tells of those left midway, and reminds of the steps due, where checklists are
+	 * not turned off. The Worker's Cron Trigger calls it every 5 minutes.
+	 *
+	 * @returns What the sweep did.
+	 */
+	async patrolChecklists(): Promise<ChecklistPatrolReport> {
+		const report = await sweepChecklists(this.#checklistService());
+		console.log(`checklists: ${JSON.stringify(report)}`);
+		return report;
+	}
+
+	/** The checklists of the deployment, posting through this Agent's chat. */
+	#checklistService(): ChecklistService {
+		return checklistServiceFor(
+			this.env,
+			this.#chatIngress().checklistChat(),
+			settingsStoreFor(this.env),
+		);
+	}
+
+	/**
 	 * Starts {@link reconcileRuns} every {@link RECONCILE_INTERVAL_SECONDS} seconds. Calling it while the schedule
 	 * exists does nothing: `scheduleEvery` keeps one schedule per callback, interval and payload.
 	 */
@@ -723,6 +812,15 @@ export class IngressAgent extends Agent<Env> {
 					store: service.store,
 					names: service.directory,
 					turnedOff: (survey) => surveysTurnedOff(settings, survey),
+				};
+			},
+			checklists: () => {
+				const service = this.#checklistService();
+				return {
+					...service.deps,
+					drafts: service.drafts,
+					admins: service.admins,
+					names: service.names,
 				};
 			},
 			reactedPosts: slackReactedPosts(this.env),

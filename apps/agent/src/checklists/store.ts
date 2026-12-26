@@ -10,6 +10,7 @@ import {
 } from "./items";
 import { parseTrigger, serializeTrigger } from "./triggers";
 import type {
+	ChecklistCondition,
 	ChecklistPost,
 	ChecklistRun,
 	ChecklistRunItem,
@@ -185,6 +186,18 @@ export interface ChecklistStore {
 	untold(limit: number): Promise<ChecklistRun[]>;
 	/** Returns up to `limit` active checklists with a step that is not done and has a condition, the oldest first. */
 	awaitingConditions(limit: number): Promise<ChecklistRun[]>;
+	/**
+	 * Returns up to `limit` active checklists on `platform` with a step of `userId` that is not done and whose condition
+	 * is of `kind` (for `channel`, on `channelId` when it is given), the oldest first: those a link or a join of
+	 * `userId` may complete steps of.
+	 */
+	awaitingConditionsOf(input: {
+		platform: Platform;
+		userId: string;
+		kind: ChecklistCondition["kind"];
+		channelId?: string;
+		limit: number;
+	}): Promise<ChecklistRun[]>;
 	/** Returns up to `limit` active checklists whose steps are all done, which a process stopped before finishing. */
 	finishable(limit: number): Promise<ChecklistRun[]>;
 	/** Returns the time zones of the active checklists. */
@@ -705,6 +718,34 @@ export class D1ChecklistStore implements ChecklistStore {
 			limit,
 			true,
 		);
+	}
+
+	async awaitingConditionsOf(input: {
+		platform: Platform;
+		userId: string;
+		kind: ChecklistCondition["kind"];
+		channelId?: string;
+		limit: number;
+	}): Promise<ChecklistRun[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${RUN_COLUMNS} FROM checklist_runs r
+				WHERE r.platform = ?1 AND r.status = 'active' AND EXISTS (SELECT 1 FROM checklist_run_items i
+					WHERE i.run_id = r.id AND i.completed_at IS NULL AND i.assignee_id = ?2 AND i.condition IS NOT NULL
+						AND json_extract(i.condition, '$.kind') = ?3
+						AND (?4 IS NULL OR json_extract(i.condition, '$.channelId') = ?4))
+				ORDER BY r.id
+				LIMIT ?5`,
+			)
+			.bind(
+				input.platform,
+				input.userId,
+				input.kind,
+				input.channelId ?? null,
+				input.limit,
+			)
+			.all<RunRow>();
+		return results.map(runOf);
 	}
 
 	async finishable(limit: number): Promise<ChecklistRun[]> {

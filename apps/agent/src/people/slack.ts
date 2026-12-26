@@ -309,6 +309,26 @@ export class SlackPeople {
 	}
 
 	/**
+	 * Tells whether the user `userId` is a member of the channel `channelId` (`conversations.members`, not cached, so
+	 * that someone who has just joined is seen). The checklists complete a step on it.
+	 *
+	 * @throws {Error} When the members cannot be read, or the list was longer than was read and `userId` was not in
+	 *   what was.
+	 */
+	async isMember(channelId: string, userId: string): Promise<boolean> {
+		const ids = await this.#channelMembers(channelId);
+		if (ids.members.includes(userId)) {
+			return true;
+		}
+		if (ids.truncated) {
+			throw new Error(
+				`the members of ${channelId} were more than could be read, so whether ${userId} is one is not known`,
+			);
+		}
+		return false;
+	}
+
+	/**
 	 * Reads the names of public channels by ID from the cached channel list, without reading their members.
 	 *
 	 * @returns For each of `channelIds` the list has, its name; one the list lacks (private, archived) is left out.
