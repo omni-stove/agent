@@ -264,11 +264,7 @@ export function groundedNotes(
 	const grounded: ExtractedNotes = { decisions: [], todos: [] };
 	for (const item of decisions as { text: string; evidence: string }[]) {
 		const text = item.text.trim();
-		if (
-			text === "" ||
-			seenDecisions.has(text) ||
-			!inDocuments(item.evidence)
-		) {
+		if (text === "" || seenDecisions.has(text) || !inDocuments(item.evidence)) {
 			continue;
 		}
 		seenDecisions.add(text);

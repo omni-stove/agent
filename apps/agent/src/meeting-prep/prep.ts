@@ -391,9 +391,7 @@ export class MeetingPrep {
 
 	async #recentTasks(user: ChatUser, since: number): Promise<UserTasks> {
 		try {
-			return (
-				(await this.#deps.tasks.recentTasks(user, since)) ?? "notLinked"
-			);
+			return (await this.#deps.tasks.recentTasks(user, since)) ?? "notLinked";
 		} catch (error) {
 			if (!(error instanceof MeetingTasksError)) {
 				throw error;

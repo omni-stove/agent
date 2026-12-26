@@ -874,8 +874,8 @@ describe("GoogleCalendarAgenda.listOccurrences", () => {
 	});
 
 	it("繰り返し予定が見つからなければ missing、scope が無ければ null、未連携も null", async () => {
-		const missing = fakeCalendar(
-			() => Response.json({ error: { code: 404 } }, { status: 404 }),
+		const missing = fakeCalendar(() =>
+			Response.json({ error: { code: 404 } }, { status: 404 }),
 		);
 		await expect(
 			missing.agenda.listOccurrences(alice, SERIES, PAST, 10),

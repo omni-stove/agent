@@ -331,9 +331,7 @@ export class GoogleCalendarAgenda {
 		},
 		range: { from: number; to: number },
 		limit: number,
-	): Promise<
-		{ events: AgendaEvent[]; truncated: boolean } | "missing" | null
-	> {
+	): Promise<{ events: AgendaEvent[]; truncated: boolean } | "missing" | null> {
 		if (
 			!Number.isFinite(range.from) ||
 			!Number.isFinite(range.to) ||
@@ -394,9 +392,7 @@ export class GoogleCalendarAgenda {
 			}
 		}
 		// Google documents no order for instances; a stable sort keeps its order among those that start together.
-		const sorted = read
-			.sort((a, b) => a.key - b.key)
-			.map((each) => each.event);
+		const sorted = read.sort((a, b) => a.key - b.key).map((each) => each.event);
 		return {
 			events: sorted.slice(-limit),
 			truncated: sorted.length > limit || pageToken !== undefined,
@@ -706,7 +702,7 @@ function readEvent(
 	if (recurringEventId !== undefined) {
 		base.recurringEventId = recurringEventId;
 	}
-	const me =attendees.find((attendee) => attendee?.self === true);
+	const me = attendees.find((attendee) => attendee?.self === true);
 	const response = me?.responseStatus;
 	if (!organizerSelf && isAttendeeResponse(response)) {
 		base.myResponse = response;

@@ -301,7 +301,10 @@ describe("MeetingPrep.prepare", () => {
 			[
 				{
 					calendar: {
-						listOccurrences: async () => ({ events: [TODAY], truncated: false }),
+						listOccurrences: async () => ({
+							events: [TODAY],
+							truncated: false,
+						}),
 					},
 				},
 				{ kind: "noPastMeeting" },
@@ -322,7 +325,10 @@ describe("MeetingPrep.prepare", () => {
 						}),
 					},
 				},
-				{ kind: "noDocument", previous: expect.objectContaining({ id: "weekly_1203" }) },
+				{
+					kind: "noDocument",
+					previous: expect.objectContaining({ id: "weekly_1203" }),
+				},
 			],
 			[
 				{
@@ -330,9 +336,15 @@ describe("MeetingPrep.prepare", () => {
 						read: async () => ({ kind: "unsupported" }),
 					},
 				},
-				{ kind: "noDocument", previous: expect.objectContaining({ id: "weekly_1203" }) },
+				{
+					kind: "noDocument",
+					previous: expect.objectContaining({ id: "weekly_1203" }),
+				},
 			],
-			[{ calendar: { listOccurrences: async () => null } }, { kind: "notLinked" }],
+			[
+				{ calendar: { listOccurrences: async () => null } },
+				{ kind: "notLinked" },
+			],
 			[
 				{ calendar: { listOccurrences: async () => "missing" } },
 				{ kind: "noAccess", reason: "document", sources: [] },
@@ -608,7 +620,9 @@ describe("AnthropicMeetingNotesModel", () => {
 				requests.push(params);
 				return response(
 					JSON.stringify({
-						decisions: [{ text: "12/20 にリリース", evidence: "12/20 にリリース" }],
+						decisions: [
+							{ text: "12/20 にリリース", evidence: "12/20 にリリース" },
+						],
 						todos: [],
 					}),
 				);
@@ -773,9 +787,9 @@ describe("GoogleMeetingDocuments", () => {
 
 	it("予定の添付になる Docs と Drive の URL からファイル ID を読む", () => {
 		expect(meetingDocumentFileId(docUrl("abc_1-2"))).toBe("abc_1-2");
-		expect(
-			meetingDocumentFileId("https://drive.google.com/open?id=abc"),
-		).toBe("abc");
+		expect(meetingDocumentFileId("https://drive.google.com/open?id=abc")).toBe(
+			"abc",
+		);
 		expect(
 			meetingDocumentFileId("https://docs.google.com/document/d/e/2PACX/pub"),
 		).toBeNull();
@@ -810,7 +824,10 @@ describe("GoogleMeetingTasks", () => {
 		await expect(
 			new GoogleMeetingTasks(google).recentTasks(alice, since),
 		).resolves.toEqual([
-			{ title: "見積もりを送る", completedAt: Date.parse("2026-12-05T03:00:00Z") },
+			{
+				title: "見積もりを送る",
+				completedAt: Date.parse("2026-12-05T03:00:00Z"),
+			},
 		]);
 		const read = google.urls.find((url) => url.pathname.includes("/L1/"));
 		expect(read?.searchParams.get("showCompleted")).toBe("true");
