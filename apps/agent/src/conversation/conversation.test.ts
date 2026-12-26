@@ -6786,6 +6786,7 @@ describe("Conversation: ツールの説明", () => {
 				slack: { readThread: async () => ({ posts: [], truncated: false }) },
 			},
 			slackThreads: { readThread: unused } as unknown as SlackThreadReader,
+			channelHistory: { read: unused } as unknown as ChannelHistoryReader,
 			xSearch: {
 				search: async () => ({ answer: "", citations: [], usage: null }),
 			},
