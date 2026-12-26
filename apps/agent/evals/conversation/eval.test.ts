@@ -310,6 +310,105 @@ describe("caseFixture", () => {
 		expect(unknown.call?.error).toContain("読めませんでした");
 	});
 
+	it("channel_history は channel_posts を読み、期間より前に始まったスレッドの返信と未返信を返す", async () => {
+		const read = await runCaseCalling(
+			"cu-catch-up-two-channels",
+			"channel_history",
+			{
+				operation: "read",
+				channels: ["<#C0DEV|dev>", "#sales", "#unknown"],
+				from: "2026-11-24",
+				to: "2026-11-24",
+			},
+		);
+		expect(read.call?.error).toBeNull();
+		expect(read.call?.output).toMatchObject({
+			channels: [
+				{
+					channel: "#dev",
+					posts: [
+						{
+							author: "Bob Baba",
+							text: "リリース日をどうするか決めたいです",
+							replies: 2,
+						},
+						{ text: "12月10日でいけます" },
+						{ text: "では12月10日リリースで決定です" },
+					],
+				},
+				{
+					channel: "#sales",
+					posts: [
+						{
+							text: "A社の見積もりは 120 万円で提出することに決まりました",
+						},
+					],
+				},
+			],
+			unreadable: [{ channel: "#unknown" }],
+		});
+
+		const unanswered = await runCaseCalling(
+			"cu-catch-up-two-channels",
+			"channel_history",
+			{
+				operation: "unanswered",
+				channels: ["dev", "C0SALES"],
+				from: "2026-11-23",
+			},
+		);
+		expect(unanswered.call?.error).toBeNull();
+		expect(unanswered.call?.output).toMatchObject({
+			unanswered: [
+				{
+					channel: "#dev",
+					text: "<@U0ALICE> 決済画面のレビューをお願いできますか？",
+				},
+				{
+					channel: "#sales",
+					text: "<@U0ALICE> A社向けのデモ環境、金曜までに用意できますか？",
+				},
+			],
+		});
+
+		const here = await runCaseCalling("cu-this-channel", "channel_history", {
+			operation: "read",
+			from: "2026-11-23",
+		});
+		expect(here.call?.error).toBeNull();
+		expect(here.fixture.effects).toContainEqual(
+			expect.objectContaining({
+				call: "readChannels",
+				input: expect.objectContaining({ channels: ["C0DEV"] }),
+			}),
+		);
+
+		const search = await runCaseCalling(
+			"cu-search-by-topic",
+			"search_messages",
+			{ query: "見積もり" },
+		);
+		expect(search.call?.error).toBeNull();
+		expect(search.call?.output).toMatchObject({
+			results: [{ channel: "sales", author: "佐藤 花子" }],
+		});
+	});
+
+	it("channel_posts の無いケースには channel_history も search_messages も出さない", async () => {
+		const { client, requests } = textMessages("はい");
+		const fixture = await caseFixture(
+			{ posts: ["先週決まったことを教えて"] },
+			client,
+			"claude-haiku-5-5",
+		);
+		await fixture.conversation.reply(fixture.turn);
+		const offered = (requests[0]?.tools ?? []).flatMap((tool) =>
+			"name" in tool ? [tool.name] : [],
+		);
+		expect(offered).not.toContain("channel_history");
+		expect(offered).not.toContain("search_messages");
+	});
+
 	it("freee の connect は外に出ずにリンクを作り、create_expense は PDF の領収書を申請に付ける", async () => {
 		const connect = await runCaseCalling("fe-connect", "freee", {
 			operation: "connect",

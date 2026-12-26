@@ -2,6 +2,12 @@ import type { Booking, ErrandService } from "@agent/errand-contract";
 import { BookingStore } from "../../src/bookings/store";
 import { CalendarChangeDesk } from "../../src/calendar-changes/desk";
 import { CalendarChangeStore } from "../../src/calendar-changes/store";
+import type {
+	ChannelHistory,
+	ChannelHistoryReader,
+	ChannelPost,
+	PostPeriod,
+} from "../../src/channel-history/types";
 import { D1ChannelNoteStore } from "../../src/channel-notes/store";
 import type { ChannelCreator } from "../../src/channels/create";
 import {
@@ -11,6 +17,7 @@ import {
 import { D1ChannelBindings } from "../../src/channels/store";
 import { ThreadFileError } from "../../src/chat/files";
 import type { ThreadHistoryReader } from "../../src/chat-history/types";
+import { dayBounds, type MessageSearcher } from "../../src/chat-search/types";
 import {
 	Conversation,
 	type ConversationBookings,
@@ -117,6 +124,7 @@ import { D1WebPageStore } from "../../src/web-pages/store";
 import {
 	CASE_PDF_TYPE,
 	type CaseBooking,
+	type CaseChannelPost,
 	type CaseFile,
 	type CaseInput,
 	type CaseLinkedThread,
@@ -128,10 +136,13 @@ import {
 	SLACK_MESSAGE_LINK,
 } from "./case";
 import {
+	CASE_SLACK_CHANNELS,
 	CASE_SLACK_GROUPS,
 	CASE_SLACK_PEOPLE,
 	CASE_SLACK_TEAM,
+	type CaseSlackChannel,
 	caseSlackApi,
+	caseSlackChannel,
 	caseSlackPerson,
 	caseSlackRecipient,
 } from "./slack-workspace";
@@ -289,7 +300,8 @@ export interface CaseFixture {
  * template {@link CASE_IMAGE_TEMPLATE}. The channel has the case's `channel_notes`, written by alice; every channel
  * asked for is created, pages are published at {@link CASE_PAGES_ORIGIN} with the HTML written by `messages`, and
  * background research is taken at once without searching. The thread reads as the case's `thread_posts`, a Slack
- * link as the case's `linked_threads`; the thread has the case's `reminders` set by alice and her `surveys` awaiting
+ * link as the case's `linked_threads`, and the public channels as the case's `channel_posts`, which `channel_history`
+ * reads and `search_messages` searches only when the case gives them; the thread has the case's `reminders` set by alice and her `surveys` awaiting
  * 送る, whose names are of the Slack workspace of `slack-workspace.ts` (and whose cards are recorded in `effects`
  * instead of being posted); the request's parent
  * issue the case's `materials`, and the repository the case's `proposals`, `release_demos` and `design_decisions`.
@@ -704,6 +716,14 @@ export async function caseFixture(
 			discord: fakeThreadHistory(input, effects),
 		},
 		slackThreads: fakeSlackThreads(input.linked_threads ?? [], effects),
+		...(input.channel_posts === undefined
+			? {}
+			: {
+					channelHistory: fakeChannelHistory(input.channel_posts, effects),
+					chatSearch: {
+						slack: fakeChatSearch(input.channel_posts, effects),
+					},
+				}),
 		proposals,
 		releaseDemos,
 		...(designDecisions === undefined
@@ -728,6 +748,9 @@ export async function caseFixture(
 					: { role: "user", user: author, text: entry.text, at: now() },
 			),
 			posts: input.posts,
+			...(input.channel_posts === undefined
+				? {}
+				: { slackActionToken: "eval-action-token" }),
 			files: (input.files ?? []).map((file) => ({
 				name: file.name,
 				mimeType: file.mime_type,
@@ -2187,6 +2210,203 @@ function fakeSlackThreads(
 				})),
 				truncated: false,
 			};
+		},
+	};
+}
+
+/** One post of the case's `channel_posts`, with what its channel and its thread are. */
+interface CaseChannelMessage {
+	channel: CaseSlackChannel;
+	post: CaseChannelPost;
+	ts: string;
+	/** The `ts` of the thread's first post, on every post of a thread; `null` for a post without replies. */
+	threadTs: string | null;
+	replyCount: number;
+	link: string;
+}
+
+/** Spreads the case's `channel_posts` out per channel, oldest first, with their threads resolved. */
+function caseChannelMessages(
+	channels: Readonly<Record<string, readonly CaseChannelPost[]>>,
+): Map<string, CaseChannelMessage[]> {
+	const byChannel = new Map<string, CaseChannelMessage[]>();
+	for (const [name, posts] of Object.entries(channels)) {
+		const channel = caseSlackChannel(name);
+		if (channel === undefined) {
+			continue;
+		}
+		const tsOf = (post: CaseChannelPost, index: number) =>
+			`${Math.floor(Date.parse(post.at) / 1000)}.${String(index).padStart(6, "0")}`;
+		const rootOf = (index: number): number => {
+			const replyTo = posts[index]?.reply_to;
+			return replyTo === undefined ? index : rootOf(replyTo);
+		};
+		const roots = posts.map((_, index) => rootOf(index));
+		const messages = posts.map((post, index) => {
+			const ts = tsOf(post, index);
+			const root = roots[index] ?? index;
+			const replyCount =
+				root === index
+					? roots.filter((each, at) => each === index && at !== index).length
+					: 0;
+			const rootPost = posts[root];
+			return {
+				channel,
+				post,
+				ts,
+				threadTs:
+					rootPost !== undefined && (root !== index || replyCount > 0)
+						? tsOf(rootPost, root)
+						: null,
+				replyCount,
+				link: `https://acme.slack.com/archives/${channel.channelId}/p${ts.replace(".", "")}`,
+			};
+		});
+		messages.sort((a, b) => Date.parse(a.post.at) - Date.parse(b.post.at));
+		byChannel.set(channel.channelId, messages);
+	}
+	return byChannel;
+}
+
+/**
+ * Reads the case's `channel_posts` for `channel_history`, as Slack's reader would: a channel named by its name (with or
+ * without `#`), its mention or its ID, the posts of the period and the replies of their threads, a thread's first post
+ * from before the period marked `before` when it got a reply in the period. A channel of the workspace without posts
+ * reads as empty, and any other as not found. Each read is recorded in `effects`.
+ */
+function fakeChannelHistory(
+	channels: Readonly<Record<string, readonly CaseChannelPost[]>>,
+	effects: FakeEffect[],
+): ChannelHistoryReader {
+	const messages = caseChannelMessages(channels);
+	return {
+		async read(request) {
+			effects.push({
+				target: "chat",
+				call: "readChannels",
+				input: {
+					channels: request.channels,
+					from: new Date(request.from).toISOString(),
+					until: new Date(request.until).toISOString(),
+				},
+			});
+			const history: ChannelHistory = { channels: [], unreadable: [] };
+			for (const asked of request.channels) {
+				const channel = caseChannelAsked(asked);
+				if (channel === undefined) {
+					history.unreadable.push({
+						asked,
+						kind: "not_found",
+						reason: `${asked} という公開チャンネルは見つかりませんでした`,
+					});
+					continue;
+				}
+				const periodOf = (at: string): PostPeriod => {
+					const time = Date.parse(at);
+					return time < request.from
+						? "before"
+						: time >= request.until
+							? "after"
+							: "during";
+				};
+				const all = messages.get(channel.channelId) ?? [];
+				const active = new Set<string>();
+				for (const message of all) {
+					if (periodOf(message.post.at) === "during" && message.threadTs) {
+						active.add(message.threadTs);
+					}
+				}
+				const kept = all.filter(
+					(message) =>
+						periodOf(message.post.at) === "during" ||
+						(message.threadTs !== null && active.has(message.threadTs)),
+				);
+				history.channels.push({
+					asked,
+					id: channel.channelId,
+					name: channel.name,
+					link: `https://acme.slack.com/archives/${channel.channelId}`,
+					posts: kept.map((message) => channelPostOf(message, periodOf)),
+					truncated: false,
+				});
+			}
+			return history;
+		},
+	};
+}
+
+/** Turns a post of the case's `channel_posts` into what Slack's reader gives, in the period `periodOf` tells. */
+function channelPostOf(
+	message: CaseChannelMessage,
+	periodOf: (at: string) => PostPeriod,
+): ChannelPost {
+	const author = caseSlackPerson(message.post.user);
+	const reactedBy = (message.post.reacted_by ?? []).flatMap(
+		(user) => caseSlackPerson(user)?.userId ?? [],
+	);
+	return {
+		id: message.ts,
+		threadId: message.threadTs,
+		authorId: author?.userId ?? null,
+		authorName: author?.name ?? null,
+		text: message.post.text,
+		postedAt: new Date(Date.parse(message.post.at)).toISOString(),
+		link: message.link,
+		reactions:
+			reactedBy.length === 0 ? [] : [{ name: "eyes", userIds: reactedBy }],
+		replyCount: message.replyCount,
+		period: periodOf(message.post.at),
+	};
+}
+
+/** Finds the channel of the cases' workspace `asked` names: `#dev`, `dev`, `<#C0DEV|dev>`, `<#C0DEV>` or `C0DEV`. */
+function caseChannelAsked(asked: string): CaseSlackChannel | undefined {
+	const text = asked.trim();
+	const id = /^<#([A-Z0-9]+)(?:\|[^>]*)?>$/.exec(text)?.[1] ?? text;
+	return (
+		CASE_SLACK_CHANNELS.find((channel) => channel.channelId === id) ??
+		caseSlackChannel(text.replace(/^#/, ""))
+	);
+}
+
+/**
+ * Searches the case's `channel_posts` for `search_messages`: a post matches when it holds any of the query's words,
+ * within the query's days. Each search is recorded in `effects`.
+ */
+function fakeChatSearch(
+	channels: Readonly<Record<string, readonly CaseChannelPost[]>>,
+	effects: FakeEffect[],
+): MessageSearcher {
+	const messages = [...caseChannelMessages(channels).values()].flat();
+	return {
+		async search(query) {
+			effects.push({ target: "chat", call: "searchMessages", input: query });
+			const words = query.text.split(/\s+/).filter((word) => word !== "");
+			const { from, until } = dayBounds(query);
+			const hits = messages.filter((message) => {
+				const at = Date.parse(message.post.at);
+				return (
+					words.some((word) => message.post.text.includes(word)) &&
+					(from === null || at >= from) &&
+					(until === null || at < until)
+				);
+			});
+			if (query.sort === "newest") {
+				hits.reverse();
+			}
+			return hits.map((message) => {
+				const author = caseSlackPerson(message.post.user);
+				return {
+					channel: {
+						id: message.channel.channelId,
+						name: message.channel.name,
+					},
+					author: { id: author?.userId ?? null, name: author?.name ?? null },
+					text: message.post.text,
+					postedAt: new Date(Date.parse(message.post.at)).toISOString(),
+					url: message.link,
+				};
+			});
 		},
 	};
 }

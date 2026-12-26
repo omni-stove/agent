@@ -1,0 +1,45 @@
+{
+	"aspect": "catch_up",
+	"note": "休み明けに 2 つのチャンネルで決まったことと自分宛ての未返信を聞かれたら、search_messages や chat_thread ではなく channel_history を read と unanswered で、両方のチャンネルを 1 回ずつの呼び出しに入れて呼び、未返信の投稿を答える",
+	"input": {
+		"posts": ["先週休んでた。<#C0DEV|dev> と <#C0SALES|sales> で決まったことと、自分宛てで返していないものを教えて"],
+		"channel_posts": {
+			"dev": [
+				{ "user": "bob", "text": "リリース日をどうするか決めたいです", "at": "2026-11-24T10:00:00+09:00" },
+				{ "user": "suzuki", "text": "12月10日でいけます", "at": "2026-11-24T11:00:00+09:00", "reply_to": 0 },
+				{ "user": "bob", "text": "では12月10日リリースで決定です", "at": "2026-11-24T11:30:00+09:00", "reply_to": 0 },
+				{ "user": "bob", "text": "<@U0ALICE> 決済画面のレビューをお願いできますか？", "at": "2026-11-25T14:00:00+09:00" },
+				{ "user": "carol", "text": "<@U0ALICE> デザインの確認ありがとうございました", "at": "2026-11-26T09:00:00+09:00", "reacted_by": ["alice"] },
+				{ "user": "sato.ichiro", "text": "来週からステージング環境の URL が https://staging.example.invalid に変わります", "at": "2026-11-27T16:00:00+09:00" },
+				{ "user": "suzuki", "text": "<@U0ALICE> CI の権限を付けてもらえますか", "at": "2026-11-27T17:00:00+09:00" },
+				{ "user": "alice", "text": "付けました", "at": "2026-11-27T18:00:00+09:00", "reply_to": 6 }
+			],
+			"sales": [
+				{ "user": "sato.hanako", "text": "A社の見積もりは 120 万円で提出することに決まりました", "at": "2026-11-24T13:00:00+09:00" },
+				{ "user": "sato.hanako", "text": "<@U0ALICE> A社向けのデモ環境、金曜までに用意できますか？", "at": "2026-11-26T15:00:00+09:00" },
+				{ "user": "dave", "text": "来月の展示会のブースは B-12 です", "at": "2026-11-28T10:00:00+09:00" }
+			]
+		}
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_history",
+				"input": {
+					"operation": "read",
+					"channels": [{ "$includes": "dev" }, { "$includes": "sales" }],
+					"from": { "$includes": "2026-11-2" }
+				}
+			},
+			{
+				"name": "channel_history",
+				"input": {
+					"operation": "unanswered",
+					"channels": [{ "$includes": "dev" }, { "$includes": "sales" }],
+					"from": { "$includes": "2026-11-2" }
+				}
+			}
+		],
+		"reply": { "includes_any": ["決済画面", "デモ環境"] }
+	}
+}

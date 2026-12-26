@@ -59,6 +59,7 @@ export const UNATTENDED_RULES = {
 	search_hotels: { triggers: BOTH },
 	search_restaurants: { triggers: BOTH },
 	search_messages: { triggers: BOTH },
+	channel_history: { triggers: SCHEDULE_ONLY },
 	chat_thread: {
 		triggers: SCHEDULE_ONLY,
 		operations: [

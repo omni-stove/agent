@@ -24,6 +24,7 @@ export const TOOL_GROUPS = {
 	restaurants: ["search_restaurants"],
 	web: ["web_search"],
 	chat_search: ["search_messages"],
+	catch_up: ["channel_history"],
 	images: ["generate_image", "image_template"],
 	meetings: ["calendar"],
 	reminders: ["reminder", "channel_post"],

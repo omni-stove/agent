@@ -96,6 +96,7 @@ export const HELP_ENTRIES = {
 	api_token: { section: "settings" },
 	chat_thread: { section: "documents" },
 	search_messages: { section: "documents" },
+	channel_history: { section: "documents" },
 	web_search: { section: "documents" },
 	generate_image: { section: "documents" },
 	image_template: { sameLineAs: "generate_image" },

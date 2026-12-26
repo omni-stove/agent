@@ -33,6 +33,8 @@ import {
 	type CalendarChangeOutcome,
 } from "../calendar-changes/desk";
 import { CalendarChangeStore } from "../calendar-changes/store";
+import { channelHistoryFor } from "../channel-history/reader";
+import type { ChannelHistoryReader } from "../channel-history/types";
 import { type ChannelNoteStore, channelNotesFor } from "../channel-notes/store";
 import { type ChannelCreator, channelCreatorFor } from "../channels/create";
 import { channelLocale } from "../channels/locale";
@@ -403,6 +405,11 @@ export interface ThreadSessionDeps {
 	 * {@link chatSearchFor} over the env.
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
+	/**
+	 * Reads Slack's public channels over a period for `channel_history`; defaults to {@link channelHistoryFor} over
+	 * the env.
+	 */
+	channelHistory?: ChannelHistoryReader;
 	/**
 	 * Reads the thread itself for `chat_thread`'s `read_this` (a Slack or Discord thread's posts, a Teams meeting
 	 * chat's transcript); defaults to {@link threadHistoryFor} over the env.
@@ -995,6 +1002,9 @@ export class ThreadSession {
 				}),
 			chatSearch:
 				this.#deps.chatSearch ?? chatSearchFor(this.#deps.env, this.#locale),
+			channelHistory:
+				this.#deps.channelHistory ??
+				channelHistoryFor(this.#deps.env, this.#locale),
 			threadHistory:
 				this.#deps.threadHistory ??
 				threadHistoryFor(this.#deps.env, this.#locale),
