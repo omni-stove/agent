@@ -35,8 +35,7 @@ export const approvalWords = dictionary({
 			title: "この内容で承認を頼む？",
 			send: "送る",
 			discard: "やめる",
-			hint:
-				"［送る］を押すまで、承認者には知らせない。直したいところは、このスレッドに返信して。",
+			hint: "［送る］を押すまで、承認者には知らせない。直したいところは、このスレッドに返信して。",
 			ended: {
 				sent: "承認者に送った。",
 				discarded: "やめた。承認者には知らせていない。",
@@ -49,8 +48,7 @@ export const approvalWords = dictionary({
 			mention: (approver: string) => `${approver} 承認をお願いしたい`,
 			approve: "承認",
 			reject: "差し戻し",
-			hint:
-				"［承認］か［差し戻し］から決めて。差し戻しには理由が要る。決められるのは承認者だけ。",
+			hint: "［承認］か［差し戻し］から決めて。差し戻しには理由が要る。決められるのは承認者だけ。",
 			ended: {
 				approved: (time: string) => `✅ 承認された（${time}）`,
 				rejected: (time: string) => `↩️ 差し戻された（${time}）`,
@@ -124,8 +122,7 @@ export const approvalWords = dictionary({
 			title: "Ask for approval with this?",
 			send: "Send",
 			discard: "Cancel",
-			hint:
-				"The approver is not told until you press Send. Reply in this thread to change anything.",
+			hint: "The approver is not told until you press Send. Reply in this thread to change anything.",
 			ended: {
 				sent: "Sent to the approver.",
 				discarded: "Cancelled. The approver was not told.",
@@ -138,8 +135,7 @@ export const approvalWords = dictionary({
 			mention: (approver: string) => `${approver} your approval is requested`,
 			approve: "Approve",
 			reject: "Send back",
-			hint:
-				"Decide with Approve or Send back. Sending back needs a reason. Only the approver can decide.",
+			hint: "Decide with Approve or Send back. Sending back needs a reason. Only the approver can decide.",
 			ended: {
 				approved: (time: string) => `✅ Approved (${time})`,
 				rejected: (time: string) => `↩️ Sent back (${time})`,

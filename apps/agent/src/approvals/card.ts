@@ -319,9 +319,7 @@ function materials(approval: Approval, words: Words): CardPart[] {
 			finding(labels.similarCases, similarCases, words, (item) =>
 				sourceLines(
 					item.source,
-					item.outcome === null
-						? ""
-						: labels.outcome(inertText(item.outcome)),
+					item.outcome === null ? "" : labels.outcome(inertText(item.outcome)),
 				),
 			),
 		),
