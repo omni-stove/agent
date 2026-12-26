@@ -401,7 +401,8 @@ export class D1ApprovalStore implements ApprovalStore {
 		);
 		const words = [
 			...new Set(folded.split(/\s+/).filter((word) => word !== "")),
-		];
+			// D1 binds at most 100 parameters to a statement; each word takes 3, and the limit and decision 2 more.
+		].slice(0, 32);
 		const matches = words.map(() => WORD_MATCH);
 		const decided =
 			input.decision === undefined

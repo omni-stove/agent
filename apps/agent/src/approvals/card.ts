@@ -56,6 +56,9 @@ const ACTION_KINDS = new Map<string, ApprovalActionPayload["kind"]>([
 const MAX_DETAILS_LENGTH = 2000;
 const MAX_QUOTE_LENGTH = 300;
 const MAX_ITEMS_SHOWN = 5;
+// The reason is cut after escaping, which can lengthen it, so that the line above it still fits under the limit.
+const MAX_REASON_SHOWN = 2800;
+const MAX_FINDING_LENGTH = 2900;
 // Slack's IDs of users (U…, W…); anything else is not written as a mention.
 const SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
 
@@ -150,7 +153,11 @@ export function requestCard(input: ApprovalCardInput): CardElement {
 						words.request.ended[approval.status](time),
 						...(approval.reason === null
 							? []
-							: [words.request.reason(inertText(approval.reason))]),
+							: [
+								words.request.reason(
+									truncated(inertText(approval.reason), MAX_REASON_SHOWN),
+								),
+							]),
 					].join("\n"),
 				),
 			);
@@ -352,11 +359,15 @@ function finding<Item>(
 		case "found": {
 			const shown = found.items.slice(0, MAX_ITEMS_SHOWN);
 			const rest = found.items.length - shown.length;
-			return [
-				heading,
-				...shown.flatMap(lines),
-				...(rest > 0 ? [words.materials.more(rest)] : []),
-			].join("\n");
+			// Titles, summaries and URLs have no limit of their own, so the whole part is cut to fit.
+			return truncated(
+				[
+					heading,
+					...shown.flatMap(lines),
+					...(rest > 0 ? [words.materials.more(rest)] : []),
+				].join("\n"),
+				MAX_FINDING_LENGTH,
+			);
 		}
 	}
 }
