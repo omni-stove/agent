@@ -338,10 +338,7 @@ export class D1ApprovalStore implements ApprovalStore {
 			values.push(changes.deadlineAt);
 		}
 		if (input.regather) {
-			sets.push(
-				"status = 'gathering'",
-				"materials = NULL",
-			);
+			sets.push("status = 'gathering'", "materials = NULL");
 		}
 		// A process gathering the revision before can no longer record it, so the next one need not wait out its lease.
 		// Its attempt never stopped on its own, so it must not count against the next gathering's limit.
