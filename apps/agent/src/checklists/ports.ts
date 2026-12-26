@@ -37,6 +37,14 @@ export interface ChecklistPoster {
 		run: ChecklistRun;
 		items: readonly ChecklistRunItem[];
 	}): Promise<void>;
+	/**
+	 * Rewrites the announcement of `run`, which is posted (`run.startPost`), to show its steps and its status as they
+	 * now are. Called after each change; a poster without it leaves the announcement as it was posted.
+	 */
+	refresh?(input: {
+		run: ChecklistRun;
+		items: readonly ChecklistRunItem[];
+	}): Promise<void>;
 }
 
 /**
