@@ -187,6 +187,7 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				},
 				{
 					id: "standup_20261210T010000Z",
+					recurringEventId: "standup",
 					calendarId: "primary",
 					calendarName: "alice@example.com",
 					calendarAccessRole: "owner",
@@ -784,6 +785,117 @@ describe("GoogleCalendarAgenda.listEvents（表示中のカレンダーすべて
 		expect(readIds).not.toContain(
 			`shared${MAX_CALENDARS - 1}@group.calendar.google.com`,
 		);
+	});
+});
+
+describe("GoogleCalendarAgenda.listOccurrences", () => {
+	const SERIES = {
+		calendarId: "primary",
+		calendarName: "alice@example.com",
+		calendarAccessRole: "owner" as const,
+		recurringEventId: "weekly",
+	};
+	const PAST = { from: jst("2026-10-11T00:00"), to: jst("2026-12-10T10:00") };
+	const occurrence = (id: string, day: string, extra: object = {}) => ({
+		id,
+		recurringEventId: "weekly",
+		status: "confirmed",
+		summary: "定例",
+		start: { dateTime: `${day}T10:00:00+09:00` },
+		end: { dateTime: `${day}T11:00:00+09:00` },
+		...extra,
+	});
+
+	it("その繰り返し予定の回だけを events.instances で読み、開始順に添付つきで返す", async () => {
+		const { agenda, calls } = fakeCalendar(() => ({
+			timeZone: "Asia/Tokyo",
+			items: [
+				occurrence("weekly_20261203", "2026-12-03", {
+					attachments: [
+						{
+							fileId: "notes1",
+							title: "Gemini によるメモ",
+							mimeType: "application/vnd.google-apps.document",
+						},
+					],
+				}),
+				occurrence("weekly_20261126", "2026-11-26"),
+				occurrence("weekly_20261119", "2026-11-19", { status: "cancelled" }),
+			],
+		}));
+
+		const read = await agenda.listOccurrences(alice, SERIES, PAST, 50);
+		expect(read).not.toBe("missing");
+		expect(read).not.toBeNull();
+		if (read === null || read === "missing") {
+			return;
+		}
+		expect(read.truncated).toBe(false);
+		expect(read.events.map((event) => event.id)).toEqual([
+			"weekly_20261126",
+			"weekly_20261203",
+		]);
+		expect(read.events[1]).toMatchObject({
+			recurringEventId: "weekly",
+			calendarName: "alice@example.com",
+			attachments: [
+				{
+					title: "Gemini によるメモ",
+					url: "https://docs.google.com/document/d/notes1/edit",
+				},
+			],
+		});
+		expect(calls).toHaveLength(1);
+		const [call] = calls;
+		expect(`${call.url.origin}${call.url.pathname}`).toBe(
+			`${GOOGLE_PRIMARY_EVENTS_URL}/weekly/instances`,
+		);
+		expect(call.url.searchParams.get("timeMin")).toBe(
+			new Date(PAST.from).toISOString(),
+		);
+		expect(call.url.searchParams.get("timeMax")).toBe(
+			new Date(PAST.to).toISOString(),
+		);
+	});
+
+	it("limit を超えれば最新の回を残して truncated にする", async () => {
+		const { agenda } = fakeCalendar(() => ({
+			items: [
+				occurrence("a", "2026-11-19"),
+				occurrence("b", "2026-11-26"),
+				occurrence("c", "2026-12-03"),
+			],
+		}));
+		const read = await agenda.listOccurrences(alice, SERIES, PAST, 2);
+		expect(read).toMatchObject({ truncated: true });
+		expect(
+			read !== null && read !== "missing" && read.events.map((e) => e.id),
+		).toEqual(["b", "c"]);
+	});
+
+	it("繰り返し予定が見つからなければ missing、scope が無ければ null、未連携も null", async () => {
+		const missing = fakeCalendar(() =>
+			Response.json({ error: { code: 404 } }, { status: 404 }),
+		);
+		await expect(
+			missing.agenda.listOccurrences(alice, SERIES, PAST, 10),
+		).resolves.toBe("missing");
+		const scopeless = fakeCalendar(scopeInsufficient);
+		await expect(
+			scopeless.agenda.listOccurrences(alice, SERIES, PAST, 10),
+		).resolves.toBeNull();
+		await expect(
+			scopeless.agenda.listOccurrences(bob, SERIES, PAST, 10),
+		).resolves.toBeNull();
+	});
+
+	it("Google が失敗すれば GoogleCalendarAgendaError", async () => {
+		const { agenda } = fakeCalendar(
+			() => new Response("oops", { status: 503 }),
+		);
+		await expect(
+			agenda.listOccurrences(alice, SERIES, PAST, 10),
+		).rejects.toBeInstanceOf(GoogleCalendarAgendaError);
 	});
 });
 
