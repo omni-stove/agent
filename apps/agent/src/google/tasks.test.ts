@@ -284,6 +284,135 @@ describe("GoogleTasks.dueTasks", () => {
 	});
 });
 
+describe("GoogleTasks.completedTasks", () => {
+	const FROM = Date.parse("2026-12-14T00:00:00+09:00");
+	const TO = Date.parse("2026-12-21T00:00:00+09:00");
+
+	it("全リストから、期間内に完了した ToDo を、消したものも含めて完了順に返す", async () => {
+		const { tasks, calls } = fakeTasks((call) => {
+			if (call.url.pathname.endsWith("/users/@me/lists")) {
+				return {
+					items: [
+						{ id: "TGlzdDE", title: "マイタスク" },
+						{ id: "TGlzdDI", title: "買い物" },
+						{ id: "Z29uZQ", title: "消えたリスト" },
+					],
+				};
+			}
+			if (call.url.pathname.includes("/lists/Z29uZQ/")) {
+				return notFound();
+			}
+			if (call.url.pathname.includes("/lists/TGlzdDE/")) {
+				return {
+					items: [
+						{
+							id: "bGF0ZQ",
+							title: "見積もりを送る",
+							notes: "A 社",
+							status: "completed",
+							completed: "2026-12-17T09:00:00.000Z",
+							hidden: true,
+							webViewLink: "https://tasks.google.com/task/bGF0ZQ",
+						},
+						{ id: "b3Blbg", title: "未完了", status: "needsAction" },
+						{
+							id: "ZGVs",
+							title: "消した",
+							status: "completed",
+							completed: "2026-12-16T09:00:00.000Z",
+							deleted: true,
+						},
+						{
+							id: "YmVmb3Jl",
+							title: "前の週",
+							status: "completed",
+							completed: "2026-12-13T09:00:00.000Z",
+						},
+					],
+				};
+			}
+			return {
+				items: [
+					{
+						id: "ZWFybHk",
+						title: "牛乳",
+						status: "completed",
+						completed: "2026-12-15T09:00:00.000Z",
+						webViewLink: "javascript:alert(1)",
+					},
+				],
+			};
+		});
+
+		await expect(
+			tasks.completedTasks(alice, { from: FROM, to: TO }, 100),
+		).resolves.toEqual({
+			tasks: [
+				{
+					id: "ZWFybHk",
+					taskListId: "TGlzdDI",
+					taskListTitle: "買い物",
+					title: "牛乳",
+					completedAt: Date.parse("2026-12-15T09:00:00.000Z"),
+				},
+				{
+					id: "bGF0ZQ",
+					taskListId: "TGlzdDE",
+					taskListTitle: "マイタスク",
+					title: "見積もりを送る",
+					notes: "A 社",
+					completedAt: Date.parse("2026-12-17T09:00:00.000Z"),
+					link: "https://tasks.google.com/task/bGF0ZQ",
+				},
+			],
+			truncated: false,
+		});
+		const reads = calls.filter((call) => call.url.pathname.endsWith("/tasks"));
+		for (const read of reads) {
+			expect(read.url.searchParams.get("showCompleted")).toBe("true");
+			expect(read.url.searchParams.get("showHidden")).toBe("true");
+			expect(read.url.searchParams.get("completedMin")).toBe(
+				new Date(FROM).toISOString(),
+			);
+			expect(read.url.searchParams.get("completedMax")).toBe(
+				new Date(TO).toISOString(),
+			);
+		}
+	});
+
+	it("limit を超えた分は切って truncated にする", async () => {
+		const { tasks } = fakeTasks((call) =>
+			call.url.pathname.endsWith("/users/@me/lists")
+				? { items: [{ id: "TGlzdDE", title: "マイタスク" }] }
+				: {
+						items: [1, 2].map((day) => ({
+							id: `dGFzaw${day}`,
+							title: `ToDo ${day}`,
+							status: "completed",
+							completed: `2026-12-1${4 + day}T00:00:00.000Z`,
+						})),
+					},
+		);
+		await expect(
+			tasks.completedTasks(alice, { from: FROM, to: TO }, 1),
+		).resolves.toMatchObject({
+			tasks: [{ title: "ToDo 1" }],
+			truncated: true,
+		});
+	});
+
+	it("連携していない人は null、期間が逆さなら RangeError", async () => {
+		const { tasks, calls } = fakeTasks(() => ({}));
+		await expect(
+			tasks.completedTasks(bob, { from: FROM, to: TO }, 10),
+		).resolves.toBeNull();
+		await expect(
+			tasks.completedTasks(alice, { from: TO, to: FROM }, 10),
+		).rejects.toBeInstanceOf(RangeError);
+		expect(calls).toEqual([]);
+	});
+});
+
 describe("GoogleTasks.addTask", () => {
 	it("タイトル・メモ・期限日を既定のリストに POST する", async () => {
 		const { tasks, calls } = fakeTasks((call) => ({
